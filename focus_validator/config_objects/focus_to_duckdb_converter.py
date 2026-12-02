@@ -1038,6 +1038,9 @@ class FormatUnitGenerator(DuckDBCheckGenerator):
         # Count-based units pattern (flexible - matches alphanumeric words with optional spaces)
         # This captures any reasonable count unit like "Request", "API Request", "vCPU", "WriteCapacityUnit", etc.
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
         count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
 
         # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
@@ -3587,6 +3590,9 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
         time_singular_pattern = "|".join(time_units_singular)
         time_plural_pattern = "|".join(time_units_plural)
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
         count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
 
         # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
@@ -4114,6 +4120,9 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
         time_singular_pattern = "|".join(time_units_singular)
         time_plural_pattern = "|".join(time_units_plural)
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
         count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
 
         # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
