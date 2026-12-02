@@ -405,6 +405,10 @@ class DuckDBCheckGenerator(ABC):
         Restrict the rows a requirement query reads to those matching the
         effective row_condition_sql, for queries that select from {table_name}
         without applying the condition themselves.
+
+        Every {table_name} and {{table_name}} occurrence is replaced with a
+        filtered subquery, so templates passed here must use the placeholder
+        only as a FROM source (not in string literals or as a column qualifier).
         """
         cond = (self.row_condition_sql or "").strip()
         if not cond:
