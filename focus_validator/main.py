@@ -9,10 +9,18 @@ import subprocess
 import sys
 import time
 from importlib import resources as ir
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
 import yaml
 
+from focus_validator.config_objects.conditions import (
+    CONDITIONS_TERMS,
+    LEGACY_CONDITIONS_TERMS,
+    ConditionsTerms,
+    conditions_terms,
+    parse_conditions_arg,
+    resolve_conditions,
+)
 from focus_validator.validator import (
     COLUMN_NAMESPACE_WARNING,
     DEFAULT_VERSION_SETS_PATH,
@@ -82,6 +90,67 @@ def _load_config_path(path: str) -> None:
             path,
             defaults={"logfilename": os.getenv("APP_LOG", "app.log")},
             disable_existing_loggers=False,
+        )
+
+
+def _select_conditions_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> Tuple[ConditionsTerms, Optional[str], bool]:
+    """Check the conditions options suit --validate-version.
+
+    FOCUS 1.5 and later take --conditions and --show-conditions; earlier
+    versions take --applicability-criteria and --show-applicability-criteria.
+    Exits with a usage error if the other version's options are given.
+
+    Returns (terms, conditions value, show conditions flag).
+    """
+    given = {
+        CONDITIONS_TERMS.option: args.conditions,
+        CONDITIONS_TERMS.show_option: args.show_conditions,
+        LEGACY_CONDITIONS_TERMS.option: args.applicability_criteria,
+        LEGACY_CONDITIONS_TERMS.show_option: args.show_applicability_criteria,
+    }
+    try:
+        terms = conditions_terms(args.validate_version)
+    except ValueError as e:
+        if any(given.values()):
+            parser.error(str(e))
+        return LEGACY_CONDITIONS_TERMS, None, False
+
+    if terms is CONDITIONS_TERMS:
+        other, versions = LEGACY_CONDITIONS_TERMS, "FOCUS 1.5 and later use"
+    else:
+        other, versions = CONDITIONS_TERMS, "FOCUS versions before 1.5 use"
+    for wrong, right in (
+        (other.option, terms.option),
+        (other.show_option, terms.show_option),
+    ):
+        if given[wrong]:
+            parser.error(
+                f"{wrong} does not apply to FOCUS {args.validate_version}. "
+                f"{versions} {right}."
+            )
+
+    return terms, given[terms.option], bool(given[terms.show_option])
+
+
+def _check_conditions_known(
+    parser: argparse.ArgumentParser,
+    validator: Validator,
+    terms: ConditionsTerms,
+    conditions_value: str,
+    args: argparse.Namespace,
+) -> None:
+    """Exit with a usage error if a requested name is not in the model."""
+    try:
+        available = validator.get_conditions().keys()
+    except ValueError:
+        available = {}.keys()
+    _, unknown = resolve_conditions(parse_conditions_arg(conditions_value), available)
+    if unknown:
+        parser.error(
+            f"Unknown {terms.label} for FOCUS {args.validate_version}: "
+            f"{', '.join(unknown)}. Run with {terms.show_option} to list them."
         )
 
 
@@ -201,13 +270,24 @@ def main() -> None:
     parser.add_argument(
         "--applicability-criteria",
         default=None,
-        help="Comma-separated list of applicability criteria to apply during validation (e.g., 'AVAILABILITY_ZONE_SUPPORTED,MULTIPLE_SUB_ACCOUNT_TYPES_SUPPORTED'). Use 'ALL' to include all available criteria.",
+        help="FOCUS versions before 1.5: comma-separated list of applicability criteria to apply during validation (e.g., 'AVAILABILITY_ZONE_SUPPORTED,MULTIPLE_SUB_ACCOUNT_TYPES_SUPPORTED'). Use 'ALL' to include all available criteria.",
     )
     parser.add_argument(
         "--show-applicability-criteria",
         action="store_true",
         default=False,
-        help="Show available applicability criteria for the specified FOCUS version and exit",
+        help="FOCUS versions before 1.5: show available applicability criteria for the specified FOCUS version and exit",
+    )
+    parser.add_argument(
+        "--conditions",
+        default=None,
+        help="FOCUS 1.5 and later: comma-separated list of conditions to apply during validation (e.g., 'IncludesAvailabilityZones,IncludesTags'). Use 'ALL' to include all available conditions.",
+    )
+    parser.add_argument(
+        "--show-conditions",
+        action="store_true",
+        default=False,
+        help="FOCUS 1.5 and later: show available conditions for the specified FOCUS version and exit",
     )
     parser.add_argument(
         "--explain-mode",
@@ -269,8 +349,9 @@ def main() -> None:
             "Warning: " + COLUMN_NAMESPACE_WARNING % args.column_namespace,
             file=sys.stderr,
         )
-    if args.applicability_criteria:
-        log.info("  Applicability criteria: %s", args.applicability_criteria)
+    terms, conditions_value, show_conditions = _select_conditions_args(parser, args)
+    if conditions_value:
+        log.info("  %s: %s", terms.label.capitalize(), conditions_value)
 
     # Validate argument combinations
     if args.explain_mode:
@@ -306,11 +387,14 @@ def main() -> None:
         rules_block_remote_download=args.block_download,
         allow_draft_releases=args.allow_draft_releases,
         allow_prerelease_releases=args.allow_prerelease_releases,
-        conditions=args.applicability_criteria,
+        conditions=conditions_value,
         explain_mode=args.explain_mode,
         transpile_dialect=args.transpile,
         show_violations=args.show_violations,
     )
+    if conditions_value and not args.supported_versions:
+        _check_conditions_known(parser, validator, terms, conditions_value, args)
+
     if args.supported_versions:
         log.info("Retrieving supported versions...")
         local, remote = validator.get_supported_versions()
@@ -318,26 +402,24 @@ def main() -> None:
         log.info("Remote versions: %s", remote)
         print("Supported local versions:", local)
         print("Supported remote versions:", remote)
-    elif args.show_applicability_criteria:
-        log.info(
-            "Retrieving applicability criteria for version %s...", args.validate_version
-        )
+    elif show_conditions:
+        log.info("Retrieving %s for version %s...", terms.label, args.validate_version)
         try:
-            criteria = validator.get_conditions()
+            conditions = validator.get_conditions()
             print(
-                "Available applicability criteria for FOCUS version {}:".format(
-                    args.validate_version
+                "Available {} for FOCUS version {}:".format(
+                    terms.label, args.validate_version
                 )
             )
-            print("ApplicabilityCriteriaId\tDescription")
-            for criteria_id, criteria_data in criteria.items():
-                if isinstance(criteria_data, dict) and "Description" in criteria_data:
-                    description = criteria_data["Description"]
+            print(f"{terms.id_header}\tDescription")
+            for condition_id, condition_data in conditions.items():
+                if isinstance(condition_data, dict) and "Description" in condition_data:
+                    description = condition_data["Description"]
                 else:
-                    description = str(criteria_data)
-                print(f"{criteria_id}\t{description}")
+                    description = str(condition_data)
+                print(f"{condition_id}\t{description}")
         except Exception as e:
-            log.error("Failed to retrieve applicability criteria: %s", str(e))
+            log.error("Failed to retrieve %s: %s", terms.label, str(e))
             print(f"Error: {e}")
             sys.exit(1)
     elif args.explain_mode:

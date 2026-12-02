@@ -5,11 +5,60 @@ only place that knows the pre-1.5 name, so it can be removed once pre-1.5 models
 are no longer supported.
 """
 
+import re
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 CONDITIONS_KEY = "Conditions"
 LEGACY_CONDITIONS_KEY = "ApplicabilityCriteria"
 ALL_CONDITIONS = "ALL"
+
+# First FOCUS version whose model uses Conditions
+CONDITIONS_MIN_VERSION = (1, 5)
+
+
+@dataclass(frozen=True)
+class ConditionsTerms:
+    """User-facing names for conditions in a given FOCUS version."""
+
+    option: str
+    show_option: str
+    label: str
+    id_header: str
+
+
+CONDITIONS_TERMS = ConditionsTerms(
+    option="--conditions",
+    show_option="--show-conditions",
+    label="conditions",
+    id_header="ConditionId",
+)
+LEGACY_CONDITIONS_TERMS = ConditionsTerms(
+    option="--applicability-criteria",
+    show_option="--show-applicability-criteria",
+    label="applicability criteria",
+    id_header="ApplicabilityCriteriaId",
+)
+
+
+def version_uses_conditions(version: Optional[str]) -> bool:
+    """Return True if a FOCUS version (e.g. "1.4.0.1", "1.5-cr") uses Conditions.
+
+    Compares major and minor only. Raises ValueError if the version does not
+    start with a number.
+    """
+    match = re.match(r"\s*(\d+)(?:\.(\d+))?", version or "")
+    if not match:
+        raise ValueError(f"Cannot read FOCUS version '{version}'")
+    major, minor = int(match.group(1)), int(match.group(2) or 0)
+    return (major, minor) >= CONDITIONS_MIN_VERSION
+
+
+def conditions_terms(version: Optional[str]) -> ConditionsTerms:
+    """Return the user-facing names for conditions in a FOCUS version."""
+    if version_uses_conditions(version):
+        return CONDITIONS_TERMS
+    return LEGACY_CONDITIONS_TERMS
 
 
 def _rename_legacy_key(data: Dict[str, Any]) -> None:

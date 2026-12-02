@@ -36,7 +36,7 @@ The main module serves as the CLI interface and application orchestrator:
 
 **Key Features:**
 
-- Support for applicability criteria filtering
+- Support for condition (applicability criteria) filtering
 - Remote specification downloading from GitHub
 - Performance timing and logging
 - Cross-platform file opening for visualizations
@@ -54,7 +54,7 @@ The `Validator` class is the central coordinator that manages the validation pro
 **Key Responsibilities:**
 
 - Version compatibility checking (local vs remote specifications)
-- Applicability criteria processing and filtering
+- Conditions (applicability criteria) processing and filtering
 - Data and rule loading coordination
 - Validation result aggregation and output
 
@@ -135,7 +135,7 @@ CHECK_GENERATORS: Dict[str, Dict[str, Any]] = {
 ```python
 def _should_include_rule(self, rule, parent_edges=None) -> bool:
     # Hierarchical applicability checking
-    1. Check rule's own ApplicabilityCriteria against validated_applicability_criteria
+    1. Check rule's own Conditions against validated_conditions
     2. Traverse parent_edges to validate entire dependency chain
     3. Apply AND logic - rule included only if all criteria in chain are satisfied
     4. Generate SkippedNonApplicableCheck for filtered rules
@@ -399,13 +399,13 @@ The resolver maintains three core data structures for efficient dependency manag
 - **SCC Detection**: O(V + E) with Tarjan's algorithm
 - **Memory Usage**: O(V + E) for graph storage with minimal overhead
 
-**Applicability Criteria Integration:**
+**Conditions Integration:**
 
 **Dynamic Rule Filtering:**
 
-- **Criteria Validation**: Supports `validated_applicability_criteria` parameter for runtime rule inclusion/exclusion
+- **Conditions Validation**: Supports `validated_conditions` parameter for runtime rule inclusion/exclusion
 - **Hierarchical Processing**: Always includes rules in dependency graph but marks them for potential skipping during execution
-- **SkippedNonApplicableCheck Generation**: Defers actual filtering to execution phase via converter's applicability checking
+- **SkippedNonApplicableCheck Generation**: Defers actual filtering to execution phase via converter's condition checking
 
 #### Plan Building (`plan_builder.py`)
 
@@ -747,7 +747,7 @@ poetry run focus-validator --data-file tests/samples/focus_sample_10000.csv --va
 This command:
 
 - Validates a dataset against FOCUS version 1.2
-- Includes all applicable validation rules (`--applicability-criteria ALL`)
+- Includes all applicable validation rules (`--applicability-criteria ALL`; for FOCUS 1.5 and later use `--conditions ALL`, see [Conditions and Applicability Criteria](#conditions-and-applicability-criteria))
 - Generates an interactive web report saved as `10000_sample_validate.html`
 - Provides filtering by rule status (PASS/FAILED/SKIPPED), entity types, and rule functions
 - Shows both entity-centric and rule-centric views of validation results
@@ -793,20 +793,29 @@ Explain Mode generates comprehensive explanations for all validation rules in a 
 focus-validator --validate-version 1.2 --focus-dataset CostAndUsage --explain-mode
 ```
 
-#### With Applicability Criteria
+#### With Conditions or Applicability Criteria
 
 ```bash
-# Show all rules including those with specific applicability requirements
+# FOCUS 1.5 and later: show all rules including those with conditions
+focus-validator --validate-version 1.5 --focus-dataset CostAndUsage --explain-mode --conditions ALL
+
+# FOCUS 1.5 and later: show rules for specific conditions
+focus-validator --validate-version 1.5 --focus-dataset CostAndUsage --explain-mode --conditions "IncludesAvailabilityZones,IncludesMultipleSubAccountTypes"
+
+# Before FOCUS 1.5: show all rules including those with applicability criteria
 focus-validator --validate-version 1.2 --focus-dataset CostAndUsage --explain-mode --applicability-criteria ALL
 
-# Show rules for specific applicability criteria
+# Before FOCUS 1.5: show rules for specific applicability criteria
 focus-validator --validate-version 1.2 --focus-dataset CostAndUsage --explain-mode --applicability-criteria "AVAILABILITY_ZONE_SUPPORTED,MULTIPLE_SUB_ACCOUNT_TYPES_SUPPORTED"
 ```
 
-#### View Available Applicability Criteria
+#### View Available Conditions or Applicability Criteria
 
 ```bash
-# List all applicability criteria for a FOCUS version
+# FOCUS 1.5 and later
+focus-validator --validate-version 1.5 --show-conditions
+
+# Before FOCUS 1.5
 focus-validator --validate-version 1.2 --show-applicability-criteria
 ```
 
@@ -923,18 +932,25 @@ Rules that mirror the outcome of another rule without executing additional SQL.
 Rules that cannot be executed for various reasons:
 
 - **Dynamic Rules**: Require runtime data analysis to determine validation logic
-- **Non-Applicable Rules**: Don't apply based on current applicability criteria
+- **Non-Applicable Rules**: Don't apply based on the current conditions or applicability criteria
 - **Missing Dependencies**: Reference unavailable components or data
 
-### Understanding Applicability Criteria
+### Conditions and Applicability Criteria
 
-Some FOCUS rules only apply under specific conditions (e.g., when a provider supports availability zones). The `--applicability-criteria` option controls which rules are included:
+Some FOCUS rules only apply in specific situations (e.g., when the operating model includes availability zones). FOCUS 1.5 calls these **conditions**; earlier versions call them **applicability criteria**. Use the option that matches `--validate-version`:
+
+| FOCUS version | Select rules | List available names |
+|---|---|---|
+| 1.5 and later | `--conditions` | `--show-conditions` |
+| Before 1.5 | `--applicability-criteria` | `--show-applicability-criteria` |
+
+The option controls which rules are included:
 
 - **Default (none specified)**: Shows only universally applicable rules
 - **`ALL`**: Shows all rules including those with specific requirements
-- **Specific criteria**: Shows rules for particular provider capabilities
+- **Specific names**: Shows rules for those conditions or criteria
 
-Use `--show-applicability-criteria` to see available criteria for a FOCUS version.
+Names must come from the version being validated. The validator does not map between versions, so `--conditions TAGGING_SUPPORTED` is rejected for FOCUS 1.5 (use `IncludesTags`). Using the other version's option, or a name the version does not define, stops with an error.
 
 ### SQL Query Analysis
 
@@ -1173,7 +1189,7 @@ When transpilation isn't possible, the original DuckDB SQL is shown with a note 
 The `--transpile` option works seamlessly with all other explain mode features:
 
 ```bash
-# Transpile with applicability criteria
+# Transpile with applicability criteria (use --conditions for FOCUS 1.5 and later)
 focus-validator --explain-mode --transpile postgres --applicability-criteria ALL
 
 # Transpile specific rule groups

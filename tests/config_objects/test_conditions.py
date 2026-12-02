@@ -6,9 +6,13 @@ import tempfile
 import unittest
 
 from focus_validator.config_objects.conditions import (
+    CONDITIONS_TERMS,
+    LEGACY_CONDITIONS_TERMS,
+    conditions_terms,
     normalize_model_conditions,
     parse_conditions_arg,
     resolve_conditions,
+    version_uses_conditions,
 )
 from focus_validator.config_objects.json_loader import JsonLoader
 from focus_validator.config_objects.rule import ModelRule
@@ -136,6 +140,23 @@ class TestResolveConditions(unittest.TestCase):
     def test_nothing_requested(self):
         self.assertEqual(resolve_conditions(None, self.AVAILABLE), ([], []))
         self.assertEqual(resolve_conditions([], self.AVAILABLE), ([], []))
+
+
+class TestVersionUsesConditions(unittest.TestCase):
+    def test_versions_before_1_5(self):
+        for version in ("1.0", "1.2", "1.3.0.1", "1.4", "1.4.0.1", "1"):
+            self.assertFalse(version_uses_conditions(version), version)
+            self.assertIs(conditions_terms(version), LEGACY_CONDITIONS_TERMS)
+
+    def test_1_5_and_later(self):
+        for version in ("1.5", "1.5-cr", "1.5.0.1", "1.10", "2", "2.0"):
+            self.assertTrue(version_uses_conditions(version), version)
+            self.assertIs(conditions_terms(version), CONDITIONS_TERMS)
+
+    def test_unreadable_version(self):
+        for version in ("", None, "latest", "v1.5"):
+            with self.assertRaises(ValueError):
+                version_uses_conditions(version)
 
 
 if __name__ == "__main__":
