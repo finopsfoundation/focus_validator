@@ -31,7 +31,9 @@ class TestNullValueLoader(TestCase):
         sample_data.write_csv(buffer)
 
         buffer.seek(0)
-        self.assertEqual(buffer.read(), b'value\n\n')  # Polars writes empty string for None
+        self.assertEqual(
+            buffer.read(), b"value\n\n"
+        )  # Polars writes empty string for None
 
         buffer.seek(0)
         loader = CSVDataLoader(buffer)

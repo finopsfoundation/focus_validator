@@ -1,7 +1,7 @@
 import os
 import tempfile
 from unittest import TestCase
-import pandas as pd
+
 from focus_validator.validator import Validator
 
 
@@ -20,11 +20,11 @@ class TestColumnNamespace(TestCase):
             )
             validator.load()
             results = validator.spec_rules.validate(focus_data=validator.focus_data)
-            
+
             # Test should pass - we're just checking that namespace doesn't break loading
             self.assertIsNotNone(results)
             self.assertIsInstance(results.by_rule_id, dict)
-            
+
         except Exception as e:
             # If sample file doesn't exist, that's ok - we're testing the namespace parameter works
             if "No such file or directory" not in str(e):
@@ -36,7 +36,7 @@ class TestColumnNamespace(TestCase):
         try:
             validator = Validator(
                 data_filename="fake_file.csv",  # doesn't need to exist for this test
-                output_type="console", 
+                output_type="console",
                 output_destination=None,
                 column_namespace="TestNamespace",
                 rules_version="1.2",
@@ -65,7 +65,9 @@ class TestColumnNamespace(TestCase):
 
     def test_namespaced_columns_are_renamed_and_vendor_columns_ignored(self):
         with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
-            f.write("F:BilledCost,F:ChargeCategory,ChargeCategory\n1.5,Usage,vendor-value\n")
+            f.write(
+                "F:BilledCost,F:ChargeCategory,ChargeCategory\n1.5,Usage,vendor-value\n"
+            )
             path = f.name
         try:
             data = self._load(path)

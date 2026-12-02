@@ -40,12 +40,12 @@ coverage-outputter: ## Run coverage for outputter module only
 	poetry run pytest tests/outputter/ --cov=focus_validator.outputter --cov-report=term-missing
 
 lint: ## Run linting
-	poetry run flake8 focus_validator/
-	poetry run mypy focus_validator/
+	poetry run flake8 focus_validator/ tests/
+	poetry run mypy focus_validator/ tests/
 
 format: ## Format code
-	poetry run black focus_validator/
-	poetry run isort focus_validator/
+	poetry run black focus_validator/ tests/
+	poetry run isort focus_validator/ tests/
 
 clean: ## Clean up generated files
 	rm -rf htmlcov/

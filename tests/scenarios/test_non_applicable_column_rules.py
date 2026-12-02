@@ -1,7 +1,7 @@
 import unittest
+
 import pandas as pd
-from helper import SpecRulesFromData
-from helper import load_rule_data_from_file
+from helper import SpecRulesFromData, load_rule_data_from_file
 
 
 class TestNonApplicableColumnRules(unittest.TestCase):

@@ -1,29 +1,28 @@
 """Comprehensive tests for config_objects.common module."""
 
+import sys
 import unittest
-from unittest.mock import Mock, patch
-import json
 from enum import Enum
+from unittest.mock import MagicMock, Mock, patch
+
 from pydantic import ValidationError
 
 # We'll mock sqlglot since it's not available in the environment
-import sys
-from unittest.mock import MagicMock
-sys.modules['sqlglot'] = MagicMock()
-sys.modules['sqlglot.exp'] = MagicMock()
+sys.modules["sqlglot"] = MagicMock()
+sys.modules["sqlglot.exp"] = MagicMock()
 
-from focus_validator.config_objects.common import (
-    ChecklistObjectStatus,
-    DataTypes,
+from focus_validator.config_objects.common import (  # noqa: E402
     AllowNullsCheck,
-    ValueInCheck,
-    SQLQueryCheck,
-    ValueComparisonCheck,
-    FormatCheck,
-    DistinctCountCheck,
-    ModelRuleCheck,
+    ChecklistObjectStatus,
     ColumnComparisonCheck,
     DataTypeCheck,
+    DataTypes,
+    DistinctCountCheck,
+    FormatCheck,
+    ModelRuleCheck,
+    SQLQueryCheck,
+    ValueComparisonCheck,
+    ValueInCheck,
     generate_check_friendly_name,
 )
 
@@ -33,9 +32,7 @@ class TestChecklistObjectStatus(unittest.TestCase):
 
     def test_enum_values(self):
         """Test that all expected enum values are present."""
-        expected_values = {
-            "errored", "passed", "failed", "skipped", "pending"
-        }
+        expected_values = {"errored", "passed", "failed", "skipped", "pending"}
         actual_values = {status.value for status in ChecklistObjectStatus}
         self.assertEqual(actual_values, expected_values)
 
@@ -63,7 +60,11 @@ class TestDataTypes(unittest.TestCase):
     def test_enum_values(self):
         """Test that all expected data type values are present."""
         expected_values = {
-            "string", "decimal", "datetime", "currency-code", "stringified-json-object"
+            "string",
+            "decimal",
+            "datetime",
+            "currency-code",
+            "stringified-json-object",
         }
         actual_values = {dtype.value for dtype in DataTypes}
         self.assertEqual(actual_values, expected_values)
@@ -74,7 +75,9 @@ class TestDataTypes(unittest.TestCase):
         self.assertEqual(DataTypes.DECIMAL.value, "decimal")
         self.assertEqual(DataTypes.DATETIME.value, "datetime")
         self.assertEqual(DataTypes.CURRENCY_CODE.value, "currency-code")
-        self.assertEqual(DataTypes.STRINGIFIED_JSON_OBJECT.value, "stringified-json-object")
+        self.assertEqual(
+            DataTypes.STRINGIFIED_JSON_OBJECT.value, "stringified-json-object"
+        )
 
 
 class TestAllowNullsCheck(unittest.TestCase):
@@ -130,7 +133,7 @@ class TestValueInCheck(unittest.TestCase):
 class TestSQLQueryCheck(unittest.TestCase):
     """Test the SQLQueryCheck model."""
 
-    @patch('focus_validator.config_objects.common.sqlglot.parse_one')
+    @patch("focus_validator.config_objects.common.sqlglot.parse_one")
     def test_valid_sql_query(self, mock_parse_one):
         """Test creating SQLQueryCheck with valid SQL."""
         # Mock sqlglot parsing to return expected structure
@@ -139,12 +142,12 @@ class TestSQLQueryCheck(unittest.TestCase):
         mock_query = Mock()
         mock_query.find_all.return_value = [mock_column]
         mock_parse_one.return_value = mock_query
-        
+
         sql = "SELECT result AS check_output FROM table"
         check = SQLQueryCheck(sql_query=sql)
         self.assertEqual(check.sql_query, sql)
 
-    @patch('focus_validator.config_objects.common.sqlglot.parse_one')
+    @patch("focus_validator.config_objects.common.sqlglot.parse_one")
     def test_invalid_sql_query_wrong_column(self, mock_parse_one):
         """Test creating SQLQueryCheck with wrong column name."""
         # Mock sqlglot parsing to return wrong column name
@@ -153,11 +156,11 @@ class TestSQLQueryCheck(unittest.TestCase):
         mock_query = Mock()
         mock_query.find_all.return_value = [mock_column]
         mock_parse_one.return_value = mock_query
-        
+
         with self.assertRaises(ValidationError):
             SQLQueryCheck(sql_query="SELECT result AS wrong_column FROM table")
 
-    @patch('focus_validator.config_objects.common.sqlglot.parse_one')
+    @patch("focus_validator.config_objects.common.sqlglot.parse_one")
     def test_invalid_sql_query_multiple_columns(self, mock_parse_one):
         """Test creating SQLQueryCheck with multiple columns."""
         # Mock sqlglot parsing to return multiple columns
@@ -168,9 +171,11 @@ class TestSQLQueryCheck(unittest.TestCase):
         mock_query = Mock()
         mock_query.find_all.return_value = [mock_column1, mock_column2]
         mock_parse_one.return_value = mock_query
-        
+
         with self.assertRaises(ValidationError):
-            SQLQueryCheck(sql_query="SELECT result AS check_output, extra AS extra_column FROM table")
+            SQLQueryCheck(
+                sql_query="SELECT result AS check_output, extra AS extra_column FROM table"
+            )
 
 
 class TestValueComparisonCheck(unittest.TestCase):
@@ -178,8 +183,14 @@ class TestValueComparisonCheck(unittest.TestCase):
 
     def test_valid_operators(self):
         """Test creating ValueComparisonCheck with valid operators."""
-        valid_operators = ["equals", "not_equals", "greater_equal", "not_equals_column", "equals_column"]
-        
+        valid_operators = [
+            "equals",
+            "not_equals",
+            "greater_equal",
+            "not_equals_column",
+            "equals_column",
+        ]
+
         for operator in valid_operators:
             with self.subTest(operator=operator):
                 check = ValueComparisonCheck(operator=operator, value="test")
@@ -193,7 +204,7 @@ class TestValueComparisonCheck(unittest.TestCase):
             ("greater_equal", 3.14),
             ("equals_column", None),
         ]
-        
+
         for operator, value in test_cases:
             with self.subTest(operator=operator, value=value):
                 check = ValueComparisonCheck(operator=operator, value=value)
@@ -211,8 +222,15 @@ class TestFormatCheck(unittest.TestCase):
 
     def test_valid_format_types(self):
         """Test creating FormatCheck with valid format types."""
-        valid_formats = ["numeric", "datetime", "currency_code", "string", "key_value", "unit"]
-        
+        valid_formats = [
+            "numeric",
+            "datetime",
+            "currency_code",
+            "string",
+            "key_value",
+            "unit",
+        ]
+
         for format_type in valid_formats:
             with self.subTest(format_type=format_type):
                 check = FormatCheck(format_type=format_type)
@@ -231,9 +249,7 @@ class TestDistinctCountCheck(unittest.TestCase):
     def test_valid_creation(self):
         """Test creating DistinctCountCheck with valid data."""
         check = DistinctCountCheck(
-            column_a_name="col_a",
-            column_b_name="col_b",
-            expected_count=5
+            column_a_name="col_a", column_b_name="col_b", expected_count=5
         )
         self.assertEqual(check.column_a_name, "col_a")
         self.assertEqual(check.column_b_name, "col_b")
@@ -242,24 +258,20 @@ class TestDistinctCountCheck(unittest.TestCase):
     def test_zero_expected_count(self):
         """Test DistinctCountCheck with zero expected count."""
         check = DistinctCountCheck(
-            column_a_name="col_a",
-            column_b_name="col_b",
-            expected_count=0
+            column_a_name="col_a", column_b_name="col_b", expected_count=0
         )
         self.assertEqual(check.expected_count, 0)
 
     def test_model_dump(self):
         """Test model serialization."""
         check = DistinctCountCheck(
-            column_a_name="col_a",
-            column_b_name="col_b",
-            expected_count=10
+            column_a_name="col_a", column_b_name="col_b", expected_count=10
         )
         data = check.model_dump()
         expected = {
             "column_a_name": "col_a",
             "column_b_name": "col_b",
-            "expected_count": 10
+            "expected_count": 10,
         }
         self.assertEqual(data, expected)
 
@@ -289,36 +301,28 @@ class TestColumnComparisonCheck(unittest.TestCase):
 
     def test_valid_creation(self):
         """Test creating ColumnComparisonCheck with valid data."""
-        check = ColumnComparisonCheck(
-            comparison_column="other_col",
-            operator="equals"
-        )
+        check = ColumnComparisonCheck(comparison_column="other_col", operator="equals")
         self.assertEqual(check.comparison_column, "other_col")
         self.assertEqual(check.operator, "equals")
 
     def test_different_operators(self):
         """Test ColumnComparisonCheck with different operators."""
         operators = ["equals", "not_equals"]
-        
+
         for operator in operators:
             with self.subTest(operator=operator):
                 check = ColumnComparisonCheck(
-                    comparison_column="col",
-                    operator=operator
+                    comparison_column="col", operator=operator
                 )
                 self.assertEqual(check.operator, operator)
 
     def test_model_dump(self):
         """Test model serialization."""
         check = ColumnComparisonCheck(
-            comparison_column="test_col",
-            operator="not_equals"
+            comparison_column="test_col", operator="not_equals"
         )
         data = check.model_dump()
-        expected = {
-            "comparison_column": "test_col",
-            "operator": "not_equals"
-        }
+        expected = {"comparison_column": "test_col", "operator": "not_equals"}
         self.assertEqual(data, expected)
 
 
@@ -355,44 +359,33 @@ class TestGenerateCheckFriendlyName(unittest.TestCase):
     def test_with_description(self):
         """Test generating friendly name when description is provided."""
         result = generate_check_friendly_name(
-            check={},
-            column_id="test_column",
-            description="  Custom description  "
+            check={}, column_id="test_column", description="  Custom description  "
         )
         self.assertEqual(result, "Custom description")
 
     def test_with_empty_description(self):
         """Test generating friendly name with empty description."""
         result = generate_check_friendly_name(
-            check={},
-            column_id="test_column",
-            description=""
+            check={}, column_id="test_column", description=""
         )
         self.assertEqual(result, "Rule that does something")
 
     def test_without_description(self):
         """Test generating friendly name without description."""
-        result = generate_check_friendly_name(
-            check={},
-            column_id="test_column"
-        )
+        result = generate_check_friendly_name(check={}, column_id="test_column")
         self.assertEqual(result, "Rule that does something")
 
     def test_with_none_description(self):
         """Test generating friendly name with None description."""
         result = generate_check_friendly_name(
-            check={},
-            column_id="test_column",
-            description=None
+            check={}, column_id="test_column", description=None
         )
         self.assertEqual(result, "Rule that does something")
 
     def test_description_with_whitespace(self):
         """Test generating friendly name with whitespace-only description."""
         result = generate_check_friendly_name(
-            check={},
-            column_id="test_column",
-            description="   \t\n   "
+            check={}, column_id="test_column", description="   \t\n   "
         )
         self.assertEqual(result, "Rule that does something")
 
@@ -401,7 +394,7 @@ class TestGenerateCheckFriendlyName(unittest.TestCase):
         result = generate_check_friendly_name(
             check={},
             column_id="test_column",
-            description="\n\t  Detailed rule description  \t\n"
+            description="\n\t  Detailed rule description  \t\n",
         )
         self.assertEqual(result, "Detailed rule description")
 
@@ -416,15 +409,15 @@ class TestIntegrationScenarios(unittest.TestCase):
             ValueInCheck(value_in=["a", "b", "c"]),
             ValueComparisonCheck(operator="equals", value="test"),
             FormatCheck(format_type="numeric"),
-            DataTypeCheck(data_type=DataTypes.STRING)
+            DataTypeCheck(data_type=DataTypes.STRING),
         ]
-        
+
         for check in checks:
             with self.subTest(check=type(check).__name__):
                 # Serialize to dict
                 data = check.model_dump()
                 self.assertIsInstance(data, dict)
-                
+
                 # Recreate from dict
                 recreated = type(check)(**data)
                 self.assertEqual(check.model_dump(), recreated.model_dump())
@@ -433,18 +426,13 @@ class TestIntegrationScenarios(unittest.TestCase):
         """Test complex combinations of checks."""
         # Simulate a complex validation scenario
         distinct_check = DistinctCountCheck(
-            column_a_name="resource_id",
-            column_b_name="usage_date", 
-            expected_count=1
+            column_a_name="resource_id", column_b_name="usage_date", expected_count=1
         )
-        
+
         format_check = FormatCheck(format_type="datetime")
-        
-        value_check = ValueComparisonCheck(
-            operator="greater_equal",
-            value=0
-        )
-        
+
+        value_check = ValueComparisonCheck(operator="greater_equal", value=0)
+
         # All should be independently valid
         self.assertIsNotNone(distinct_check.column_a_name)
         self.assertIsNotNone(format_check.format_type)
@@ -458,7 +446,9 @@ class TestIntegrationScenarios(unittest.TestCase):
                 ValueComparisonCheck(operator="invalid_operator", value="test")
             except Exception as e:
                 # Expect pydantic validation error for invalid literal
-                self.assertTrue("invalid_operator" in str(e) or "validation" in str(e).lower())
+                self.assertTrue(
+                    "invalid_operator" in str(e) or "validation" in str(e).lower()
+                )
                 raise
 
         # Test invalid format type for FormatCheck
@@ -467,9 +457,11 @@ class TestIntegrationScenarios(unittest.TestCase):
                 FormatCheck(format_type="invalid_format")
             except Exception as e:
                 # Expect pydantic validation error for invalid literal
-                self.assertTrue("invalid_format" in str(e) or "validation" in str(e).lower())
+                self.assertTrue(
+                    "invalid_format" in str(e) or "validation" in str(e).lower()
+                )
                 raise
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

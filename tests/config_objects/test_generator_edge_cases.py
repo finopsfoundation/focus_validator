@@ -59,7 +59,9 @@ class TestCheckColumnComparisonNullHandling(unittest.TestCase):
 
     def test_null_rows_are_not_flagged(self):
         conn = duckdb.connect()
-        conn.execute("CREATE TABLE focus_data (EffectiveCost DOUBLE, BilledCost DOUBLE)")
+        conn.execute(
+            "CREATE TABLE focus_data (EffectiveCost DOUBLE, BilledCost DOUBLE)"
+        )
         conn.executemany(
             "INSERT INTO focus_data VALUES (?, ?)",
             [
@@ -200,10 +202,10 @@ class TestCheckNoDuplicatesWithRowFilter(unittest.TestCase):
             "INSERT INTO focus_data VALUES (?, ?)",
             [
                 ("r1", "AWS"),
-                ("r1", "AWS"),   # duplicate within the AWS filter
+                ("r1", "AWS"),  # duplicate within the AWS filter
                 ("r2", "Azure"),
                 ("r2", "Azure"),  # duplicate, but excluded by the filter
-                (None, "AWS"),    # NULL never counts
+                (None, "AWS"),  # NULL never counts
             ],
         )
 

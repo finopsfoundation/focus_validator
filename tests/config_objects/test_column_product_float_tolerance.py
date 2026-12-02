@@ -21,8 +21,10 @@ from focus_validator.config_objects.rule import ModelRule
 
 
 def _requirement_sql(generator, table_name="t"):
-    return generator.generateSql().get_requirement_sql().replace(
-        "{table_name}", table_name
+    return (
+        generator.generateSql()
+        .get_requirement_sql()
+        .replace("{table_name}", table_name)
     )
 
 

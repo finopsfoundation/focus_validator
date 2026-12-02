@@ -11,7 +11,7 @@ import pandas as pd
 
 # Add the tests directory to Python path to import helper
 sys.path.append(os.path.join(os.path.dirname(__file__), "scenarios"))
-from helper import SpecRulesFromData, load_rule_data_from_file
+from helper import SpecRulesFromData, load_rule_data_from_file  # noqa: E402
 
 
 class TestFormatUnitIntegration(unittest.TestCase):

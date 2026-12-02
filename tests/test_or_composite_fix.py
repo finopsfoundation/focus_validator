@@ -1,13 +1,15 @@
 """Test OR composite rules with CheckValue children correctly evaluate."""
-import pandas as pd
-from io import StringIO
-import unittest
-import sys
+
 import os
+import sys
+import unittest
+from io import StringIO
+
+import pandas as pd
 
 # Add parent directory to path to import helper
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'scenarios'))
-from helper import SpecRulesFromData, load_rule_data_from_file
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "scenarios"))
+from helper import SpecRulesFromData, load_rule_data_from_file  # noqa: E402
 
 
 class TestORCompositeFix(unittest.TestCase):
@@ -16,10 +18,8 @@ class TestORCompositeFix(unittest.TestCase):
     def test_or_composite_passes_with_valid_values(self):
         """Test that OR composite passes when data contains one of the allowed values."""
         rule_data = load_rule_data_from_file("base_rule_data.json")
-        rule_data['ModelDatasets'] = {
-            "CostAndUsage": {
-                "ModelRules": ["TestColumn-C-001-M"]
-            }
+        rule_data["ModelDatasets"] = {
+            "CostAndUsage": {"ModelRules": ["TestColumn-C-001-M"]}
         }
         rule_data["ModelRules"] = {
             "TestColumn-C-001-M": {
@@ -36,14 +36,26 @@ class TestORCompositeFix(unittest.TestCase):
                     "Requirement": {
                         "CheckFunction": "OR",
                         "Items": [
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueA"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueB"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueC"},
-                        ]
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueA",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueB",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueC",
+                            },
+                        ],
                     },
                     "Condition": {},
-                    "Dependencies": []
-                }
+                    "Dependencies": [],
+                },
             }
         }
 
@@ -68,21 +80,19 @@ ValueB
         rule_result = results.by_rule_id["TestColumn-C-001-M"]
         self.assertTrue(
             rule_result.get("ok"),
-            f"Rule should PASS when data contains allowed values but got: {rule_result}"
+            f"Rule should PASS when data contains allowed values but got: {rule_result}",
         )
         self.assertEqual(
             rule_result.get("details", {}).get("violations"),
             0,
-            f"Violations should be 0 but got: {rule_result}"
+            f"Violations should be 0 but got: {rule_result}",
         )
 
     def test_or_composite_fails_with_invalid_values(self):
         """Test that OR composite fails when data contains NO allowed values."""
         rule_data = load_rule_data_from_file("base_rule_data.json")
-        rule_data['ModelDatasets'] = {
-            "CostAndUsage": {
-                "ModelRules": ["TestColumn-C-001-M"]
-            }
+        rule_data["ModelDatasets"] = {
+            "CostAndUsage": {"ModelRules": ["TestColumn-C-001-M"]}
         }
         rule_data["ModelRules"] = {
             "TestColumn-C-001-M": {
@@ -99,14 +109,26 @@ ValueB
                     "Requirement": {
                         "CheckFunction": "OR",
                         "Items": [
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueA"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueB"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "ValueC"},
-                        ]
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueA",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueB",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "ValueC",
+                            },
+                        ],
                     },
                     "Condition": {},
-                    "Dependencies": []
-                }
+                    "Dependencies": [],
+                },
             }
         }
 
@@ -129,28 +151,26 @@ AnotherInvalid
         rule_result = results.by_rule_id["TestColumn-C-001-M"]
         self.assertFalse(
             rule_result.get("ok"),
-            f"Rule should FAIL when data contains NO allowed values but got: {rule_result}"
+            f"Rule should FAIL when data contains NO allowed values but got: {rule_result}",
         )
         self.assertGreater(
             rule_result.get("details", {}).get("violations"),
             0,
-            f"Violations should be > 0 but got: {rule_result}"
+            f"Violations should be > 0 but got: {rule_result}",
         )
         # Check that message indicates OR failure
         message = rule_result.get("details", {}).get("message", "")
         self.assertIn(
             "OR failed",
             message,
-            f"Message should indicate OR failure but got: {message}"
+            f"Message should indicate OR failure but got: {message}",
         )
 
     def test_or_composite_passes_with_mixed_values(self):
         """Test that OR composite passes when data contains mix of valid and invalid values."""
         rule_data = load_rule_data_from_file("base_rule_data.json")
-        rule_data['ModelDatasets'] = {
-            "CostAndUsage": {
-                "ModelRules": ["TestColumn-C-001-M"]
-            }
+        rule_data["ModelDatasets"] = {
+            "CostAndUsage": {"ModelRules": ["TestColumn-C-001-M"]}
         }
         rule_data["ModelRules"] = {
             "TestColumn-C-001-M": {
@@ -167,14 +187,26 @@ AnotherInvalid
                     "Requirement": {
                         "CheckFunction": "OR",
                         "Items": [
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "Storage"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "Compute"},
-                            {"CheckFunction": "CheckValue", "ColumnName": "TestColumn", "Value": "Networking"},
-                        ]
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "Storage",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "Compute",
+                            },
+                            {
+                                "CheckFunction": "CheckValue",
+                                "ColumnName": "TestColumn",
+                                "Value": "Networking",
+                            },
+                        ],
                     },
                     "Condition": {},
-                    "Dependencies": []
-                }
+                    "Dependencies": [],
+                },
             }
         }
 
@@ -198,17 +230,17 @@ Compute
         rule_result = results.by_rule_id["TestColumn-C-001-M"]
         self.assertTrue(
             rule_result.get("ok"),
-            f"Rule should PASS when data contains subset of allowed values but got: {rule_result}"
+            f"Rule should PASS when data contains subset of allowed values but got: {rule_result}",
         )
         self.assertEqual(
             rule_result.get("details", {}).get("violations"),
             0,
-            f"Violations should be 0 but got: {rule_result}"
+            f"Violations should be 0 but got: {rule_result}",
         )
         # Check that message indicates OR success with specific child rules
         message = rule_result.get("details", {}).get("message", "")
         self.assertIn(
             "OR passed",
             message,
-            f"Message should indicate OR passed but got: {message}"
+            f"Message should indicate OR passed but got: {message}",
         )

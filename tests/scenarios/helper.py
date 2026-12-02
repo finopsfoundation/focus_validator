@@ -1,22 +1,24 @@
 import json
 import os
-from typing import Dict, Any, List, Optional
-from focus_validator.config_objects.json_loader import JsonLoader
-from focus_validator.config_objects.focus_to_duckdb_converter import FocusToDuckDBSchemaConverter
-from focus_validator.config_objects.plan_builder import ValidationPlan, ExecNode
+from typing import Any, Dict, List, Optional
+
+from focus_validator.config_objects.focus_to_duckdb_converter import (
+    FocusToDuckDBSchemaConverter,
+)
+from focus_validator.config_objects.plan_builder import ExecNode, ValidationPlan
 from focus_validator.rules.spec_rules import ValidationResults
 
 
 def load_rule_data_from_file(filename: str = "base_rule_data.json") -> dict:
     """
     Load rule data from a JSON file with path-safe handling.
-    
+
     Args:
         filename: Name of the JSON file containing rule data
-        
+
     Returns:
         Dictionary containing the rule data
-        
+
     Raises:
         FileNotFoundError: If the file is not found in any expected location
         ValueError: If the JSON is invalid
@@ -27,32 +29,35 @@ def load_rule_data_from_file(filename: str = "base_rule_data.json") -> dict:
         os.path.join(os.path.dirname(__file__), filename),  # Same directory as test
         os.path.join(os.path.dirname(__file__), "..", filename),  # Parent directory
         os.path.join(os.getcwd(), filename),  # Current working directory
-        os.environ.get("FOCUS_BASE_RULE_FILE", "")  # Environment variable override
+        os.environ.get("FOCUS_BASE_RULE_FILE", ""),  # Environment variable override
     ]
-    
+
     rule_file_path = None
     for path in possible_paths:
         if path and os.path.exists(path):
             rule_file_path = path
             break
-    
+
     if not rule_file_path:
-        raise FileNotFoundError(f"Rule data file '{filename}' not found in any of these locations: {possible_paths}")
-    
+        raise FileNotFoundError(
+            f"Rule data file '{filename}' not found in any of these locations: {possible_paths}"
+        )
+
     try:
-        with open(rule_file_path, 'r', encoding='utf-8') as f:
+        with open(rule_file_path, "r", encoding="utf-8") as f:
             return json.load(f)
     except json.JSONDecodeError as e:
         raise ValueError(f"Invalid JSON in rule data file {rule_file_path}: {e}")
     except Exception as e:
         raise RuntimeError(f"Error loading rule data file {rule_file_path}: {e}")
 
+
 class SpecRulesFromData:
     """
     Alternative to SpecRules that accepts rule data directly instead of loading from files.
     Perfect for CI/CD pipelines where rule data can be embedded or passed programmatically.
     """
-    
+
     def __init__(
         self,
         rule_data: Dict[str, Any],
@@ -62,7 +67,7 @@ class SpecRulesFromData:
     ):
         """
         Initialize with rule data directly.
-        
+
         Args:
             rule_data: Complete FOCUS conformance rules JSON data structure
             focus_dataset: Dataset name (e.g., "CostAndUsage")
@@ -75,7 +80,7 @@ class SpecRulesFromData:
         self.applicability_criteria_list = applicability_criteria_list or []
         self.plan: Optional[ValidationPlan] = None
         self._validated_criteria_cache: Optional[List[str]] = None
-        
+
     def load_rules(self) -> ValidationPlan:
         """Load rules from the provided data (no file I/O)."""
         # Use the same logic as JsonLoader but with in-memory data
@@ -106,8 +111,10 @@ class SpecRulesFromData:
                         validated_criteria.append(criteria)
 
         # Build dependency resolver
-        from focus_validator.config_objects.rule_dependency_resolver import RuleDependencyResolver
-        
+        from focus_validator.config_objects.rule_dependency_resolver import (
+            RuleDependencyResolver,
+        )
+
         resolver = RuleDependencyResolver(
             dataset_rules=dataset_rules,
             raw_rules_data=rules_dict,
@@ -121,14 +128,11 @@ class SpecRulesFromData:
         # Handle rule filtering
         if self.filter_rules:
             entry_rule_ids = [
-                rid for rid in relevant_rules.keys() 
-                if self.filter_rules in rid
+                rid for rid in relevant_rules.keys() if self.filter_rules in rid
             ]
             if not entry_rule_ids:
                 # fallback: allow roots from the raw set if the prefix trimmed relevance too far
-                entry_rule_ids = [
-                    rid for rid in rules_dict if self.filter_rules in rid
-                ]
+                entry_rule_ids = [rid for rid in rules_dict if self.filter_rules in rid]
         else:
             entry_rule_ids = list(relevant_rules.keys())
 
@@ -141,18 +145,20 @@ class SpecRulesFromData:
         )
 
         self.plan = val_plan
-        self._validated_criteria_cache = validated_criteria  # Cache the validated criteria
+        self._validated_criteria_cache = (
+            validated_criteria  # Cache the validated criteria
+        )
         return val_plan
-    
+
     def load(self) -> None:
         """Convenience method for loading rules."""
         self.load_rules()
-    
+
     def _get_validated_criteria(self) -> List[str]:
         """Get the validated applicability criteria, handling ALL expansion."""
         if self._validated_criteria_cache is not None:
             return self._validated_criteria_cache
-        
+
         # If not cached, re-compute (this shouldn't happen normally)
         applicability_criteria_dict = self.rule_data.get("ApplicabilityCriteria", {})
         validated_criteria = []
@@ -167,12 +173,12 @@ class SpecRulesFromData:
                     if criteria in applicability_criteria_dict:
                         validated_criteria.append(criteria)
         return validated_criteria
-    
+
     def validate(
         self,
         focus_data: Any,
         *,
-        connection = None,
+        connection=None,
         stop_on_first_error: bool = False,
     ) -> ValidationResults:
         """
@@ -180,34 +186,40 @@ class SpecRulesFromData:
         Same interface as SpecRules.validate().
         """
         if self.plan is None:
-            raise RuntimeError("SpecRulesFromData.validate() called before load_rules().")
+            raise RuntimeError(
+                "SpecRulesFromData.validate() called before load_rules()."
+            )
 
         # Force import of real duckdb module (bypass any mocks from other tests)
         import sys
-        import importlib
-        
+
         # Temporarily remove mock if present
-        mock_backup = sys.modules.get('duckdb', None)
-        if mock_backup and hasattr(mock_backup, '_mock_name'):
-            del sys.modules['duckdb']
-        
+        mock_backup = sys.modules.get("duckdb", None)
+        if mock_backup and hasattr(mock_backup, "_mock_name"):
+            del sys.modules["duckdb"]
+
         # Import real duckdb
-        import duckdb
-        
         from typing import Dict
-        
+
+        import duckdb
+
         plan = self.plan
         results_by_idx: Dict[int, Dict[str, Any]] = {}
-        
+
         # Get the resolved applicability criteria from the dependency resolver
         # which already handled the "ALL" expansion in load_rules()
-        from focus_validator.config_objects.rule_dependency_resolver import RuleDependencyResolver
-        resolver = RuleDependencyResolver(
-            dataset_rules=self.rule_data.get("ModelDatasets", {}).get(self.focus_dataset, {}).get("ModelRules", []),
+        from focus_validator.config_objects.rule_dependency_resolver import (
+            RuleDependencyResolver,
+        )
+
+        RuleDependencyResolver(
+            dataset_rules=self.rule_data.get("ModelDatasets", {})
+            .get(self.focus_dataset, {})
+            .get("ModelRules", []),
             raw_rules_data=self.rule_data.get("ModelRules", {}),
             validated_applicability_criteria=self._get_validated_criteria(),
         )
-        
+
         converter = FocusToDuckDBSchemaConverter(
             focus_data=focus_data,
             validated_applicability_criteria=self._get_validated_criteria(),
@@ -231,7 +243,7 @@ class SpecRulesFromData:
                             for p in node.parent_idxs
                         },
                     )
-                    
+
                     parent_results = {
                         pidx: results_by_idx[pidx] for pidx in node.parent_idxs
                     }
@@ -256,8 +268,12 @@ class SpecRulesFromData:
 
                     if stop_on_first_error and not ok:
                         break
-                        
-                if stop_on_first_error and idx in results_by_idx and not results_by_idx[idx]["ok"]:
+
+                if (
+                    stop_on_first_error
+                    and idx in results_by_idx
+                    and not results_by_idx[idx]["ok"]
+                ):
                     break
 
             # POST-PROCESSING: Apply result overrides (non-applicable, composite aggregation, dependency skips)
@@ -278,16 +294,16 @@ class SpecRulesFromData:
             for i in results_by_idx.keys()
         }
         return ValidationResults(
-            results_by_idx, 
-            self._results_by_rule_id(results_by_idx), 
+            results_by_idx,
+            self._results_by_rule_id(results_by_idx),
             rules_dict,
             "test_rules_version",  # rules_version
-            "test_data.csv",       # data_filename
-            len(focus_data) if hasattr(focus_data, '__len__') else 0,  # data_row_count
-            "test_model_version",  # model_version  
-            self.focus_dataset     # focus_dataset
+            "test_data.csv",  # data_filename
+            len(focus_data) if hasattr(focus_data, "__len__") else 0,  # data_row_count
+            "test_model_version",  # model_version
+            self.focus_dataset,  # focus_dataset
         )
-    
+
     def _results_by_rule_id(
         self, by_idx: Dict[int, Dict[str, Any]]
     ) -> Dict[str, Dict[str, Any]]:

@@ -6,30 +6,44 @@ import os
 import pstats
 import time
 import unittest
-from ddt import ddt, data, unpack
 
-from tests.samples.csv_random_data_generate_at_scale import generate_and_write_fake_focuses
+from ddt import data, ddt, unpack
+
 from focus_validator.validator import Validator
+from tests.samples.csv_random_data_generate_at_scale import (
+    generate_and_write_fake_focuses,
+)
 
 # Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [%(funcName)s] - %(message)s')
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - [%(funcName)s] - %(message)s",
+)
+
 
 @ddt
 class TestPerformanceProfiler(unittest.TestCase):
-    
+
     def profile_to_csv(self, profiling_result, csv_file):
-        with open(csv_file, 'w', newline='') as f:
+        with open(csv_file, "w", newline="") as f:
             w = csv.writer(f)
             # Write the headers
-            headers = ['ncalls', 'tottime', 'percall', 'cumtime', 'percall', 'filename:lineno(function)']
+            headers = [
+                "ncalls",
+                "tottime",
+                "percall",
+                "cumtime",
+                "percall",
+                "filename:lineno(function)",
+            ]
             w.writerow(headers)
-        
+
             # Write each row
             for row in profiling_result.stats.items():
                 func_name, (cc, nc, tt, ct, callers) = row
                 # Handle division by zero
-                tt_per_call = tt/nc if nc > 0 else 0
-                ct_per_call = ct/cc if cc > 0 else 0
+                tt_per_call = tt / nc if nc > 0 else 0
+                ct_per_call = ct / cc if cc > 0 else 0
                 w.writerow([nc, tt, tt_per_call, ct, ct_per_call, func_name])
 
     def execute_profiler(self, file_name, performance_threshold):
@@ -39,10 +53,10 @@ class TestPerformanceProfiler(unittest.TestCase):
 
         # Get the current directory of this test file
         test_dir = os.path.dirname(os.path.abspath(__file__))
-        base_dir =  os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        rule_set_path=os.path.join(base_dir, "focus_validator", "rules")
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        rule_set_path = os.path.join(base_dir, "focus_validator", "rules")
         validator = Validator(
-            data_filename=os.path.join(test_dir, '../' + file_name),
+            data_filename=os.path.join(test_dir, "../" + file_name),
             rule_set_path=rule_set_path,
             rules_version="1.2",
             output_type="console",
@@ -73,13 +87,17 @@ class TestPerformanceProfiler(unittest.TestCase):
 
         # Optionally print out profiling report to the console
         s = io.StringIO()
-        sortby = 'cumulative'  # Can be changed to 'time', 'calls', etc.
+        sortby = "cumulative"  # Can be changed to 'time', 'calls', etc.
         ps = pstats.Stats(profiler, stream=s).sort_stats(sortby)
         ps.print_stats(10)
         logging.info(s.getvalue())
 
-        #Execution time check
-        self.assertLess(duration, performance_threshold, f"Performance test exceeded threshold. Duration: {duration} seconds")
+        # Execution time check
+        self.assertLess(
+            duration,
+            performance_threshold,
+            f"Performance test exceeded threshold. Duration: {duration} seconds",
+        )
 
     @data(
         # ("fake_focuses500000.csv", 60.0, 500000, "validate_500000_records"),
@@ -89,10 +107,12 @@ class TestPerformanceProfiler(unittest.TestCase):
         # ("fake_focuses10000.csv", 7.0, 10000, "validate_10000_records"),
         # ("fake_focuses5000.csv", 3.0, 5000, "validate_5000_records"),
         ("fake_focuses2000.csv", 6.0, 2000, "validate_2000_records"),
-        ("fake_focuses2000.csv", 6.0, 1000, "validate_1000_records")
+        ("fake_focuses2000.csv", 6.0, 1000, "validate_1000_records"),
     )
     @unpack
-    def test_param_validator_performance(self, file_name, performance_threshold, number_of_records, case_id):
+    def test_param_validator_performance(
+        self, file_name, performance_threshold, number_of_records, case_id
+    ):
         with self.subTest(case_id=case_id):
             # Set the environment variable for logging level
             env = os.environ.copy()
@@ -106,6 +126,7 @@ class TestPerformanceProfiler(unittest.TestCase):
             base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             if os.path.exists(os.path.join(base_dir, file_name)):
                 os.remove(os.path.join(base_dir, file_name))
-    
-if __name__ == '__main__':
+
+
+if __name__ == "__main__":
     unittest.main()

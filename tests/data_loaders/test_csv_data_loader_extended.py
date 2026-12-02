@@ -2,11 +2,9 @@
 
 import io
 import os
-import sys
 import tempfile
 import unittest
-from datetime import datetime
-from unittest.mock import Mock, mock_open, patch
+from unittest.mock import patch
 
 import polars as pl
 
