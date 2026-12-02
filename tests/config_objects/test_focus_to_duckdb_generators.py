@@ -254,7 +254,8 @@ class TestTypeJSONGenerator(unittest.TestCase):
 
         self.assertIn("WITH invalid AS", sql)
         self.assertIn("Tags IS NOT NULL", sql)
-        self.assertIn("NOT json_valid(CAST(Tags AS VARCHAR))", sql)
+        self.assertIn("NOT json_valid(CASE WHEN", sql)
+        self.assertIn("ELSE CAST(Tags AS VARCHAR) END)", sql)
         self.assertIn("Tags MUST be of type JSON", sql)
 
     def test_type_json_check_type(self):
@@ -486,8 +487,8 @@ class TestFormatGenerators(unittest.TestCase):
         self.assertIsInstance(sql_result, SQLQuery)
         self.assertIn("WITH invalid AS", sql_result.get_requirement_sql())
         self.assertIn("Tags IS NOT NULL", sql_result.get_requirement_sql())
-        self.assertIn("json_valid(CAST(Tags AS VARCHAR))", sql_result.get_requirement_sql())
-        self.assertIn("json_valid(CAST(Tags AS VARCHAR))", sql_result.get_predicate_sql())
+        self.assertIn("NOT json_valid(CASE WHEN", sql_result.get_requirement_sql())
+        self.assertIn("AND json_valid(CASE WHEN", sql_result.get_predicate_sql())
 
     def test_format_json_generator_applies_row_condition_to_predicate(self):
         """Test FormatJSON predicate SQL includes row-level conditions."""
