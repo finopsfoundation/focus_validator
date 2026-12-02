@@ -93,6 +93,7 @@ class TestORCompositeRowLevel(unittest.TestCase):
             with self.subTest(rule_id=rule_id):
                 self.assertFalse(results[rule_id].get("ok"), f"Rule should FAIL but got: {results[rule_id]}")
                 self.assertEqual(results[rule_id]["details"]["violations"], 1)
+                self.assertIn("1 row(s) satisfy none of", results[rule_id]["details"]["message"])
 
 
 if __name__ == '__main__':
