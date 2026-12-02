@@ -25,8 +25,8 @@ def _rule(requirement, must_satisfy):
     }
 
 
-class TestFormatStringNonASCII(unittest.TestCase):
-    """StringHandling has no character-set requirement, so non-ASCII strings pass."""
+class TestFormatStringUnicode(unittest.TestCase):
+    """StringHandling-A-001-M requires valid Unicode, not ASCII."""
 
     def setUp(self):
         self.rule_data = load_rule_data_from_file("base_rule_data.json")
@@ -70,6 +70,44 @@ class TestFormatStringNonASCII(unittest.TestCase):
             with self.subTest(rule_id=rule_id):
                 rule_result = results.by_rule_id[rule_id]
                 self.assertTrue(rule_result.get("ok"), f"Rule should PASS but got: {rule_result}")
+
+    def test_invalid_utf8_bytes_fail_format_string(self):
+        # Parquet binary columns reach DuckDB as BLOB and can hold invalid UTF-8
+        df = pd.DataFrame({
+            "BillingAccountName": [b"Soci\xc3\xa9t\xc3\xa9", b"Soci\xe9t\xe9"],
+            "ContractApplied": [None, None],
+        })
+        results = self.spec_rules.validate(focus_data=df)
+        rule_result = results.by_rule_id["BillingAccountName-C-002-M"]
+        self.assertFalse(rule_result.get("ok"), f"Rule should FAIL but got: {rule_result}")
+        self.assertEqual(rule_result.get("details", {}).get("violations"), 1)
+
+    def test_text_with_literal_escape_passes_format_string(self):
+        # A backslash-x sequence in text is ordinary text, not a raw byte
+        df = pd.DataFrame({"BillingAccountName": ["a\\xFFb"], "ContractApplied": [None]})
+        results = self.spec_rules.validate(focus_data=df)
+        rule_result = results.by_rule_id["BillingAccountName-C-002-M"]
+        self.assertTrue(rule_result.get("ok"), f"Rule should PASS but got: {rule_result}")
+
+    def test_non_string_json_values_fail_json_format_string(self):
+        for value in (123, True, {"Id": "X"}, ["X"]):
+            with self.subTest(value=value):
+                df = pd.DataFrame({
+                    "BillingAccountName": ["acct"],
+                    "ContractApplied": [json.dumps({"Elements": [{"ContractId": "OK"}, {"ContractId": value}]})],
+                })
+                results = self.spec_rules.validate(focus_data=df)
+                rule_result = results.by_rule_id["ContractAppliedObject-O-021-M"]
+                self.assertFalse(rule_result.get("ok"), f"Rule should FAIL but got: {rule_result}")
+
+    def test_null_json_values_pass_json_format_string(self):
+        df = pd.DataFrame({
+            "BillingAccountName": ["acct"],
+            "ContractApplied": [json.dumps({"Elements": [{"ContractId": "OK"}, {"ContractId": None}]})],
+        })
+        results = self.spec_rules.validate(focus_data=df)
+        rule_result = results.by_rule_id["ContractAppliedObject-O-021-M"]
+        self.assertTrue(rule_result.get("ok"), f"Rule should PASS but got: {rule_result}")
 
 
 if __name__ == '__main__':

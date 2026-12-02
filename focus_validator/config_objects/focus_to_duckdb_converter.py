@@ -775,17 +775,23 @@ class FormatNumericGenerator(DuckDBCheckGenerator):
 class FormatStringGenerator(DuckDBCheckGenerator):
     REQUIRED_KEYS = {"ColumnName"}
 
-    # StringHandling sets no character-set requirement; a violation is a value that
-    # cannot be read as text
+    # StringHandling-A-001-M: string values MUST be valid Unicode. DuckDB VARCHAR is
+    # always valid UTF-8 (the loaders reject invalid UTF-8 text), so only BLOB values,
+    # such as Parquet binary columns, can hold bytes that are not valid UTF-8.
+    def _invalid_unicode_condition(self, col: str) -> str:
+        return (
+            f"{col} IS NOT NULL AND typeof({col}) = 'BLOB' "
+            f"AND TRY(decode({col}::BLOB)) IS NULL"
+        )
+
     def generateSql(self) -> SQLQuery:
         col = self.params.ColumnName
         keyword = self._get_validation_keyword()
-        message = self.errorMessage or f"{col} {keyword} contain string values."
+        message = self.errorMessage or f"{col} {keyword} contain valid Unicode strings."
         msg_sql = message.replace("'", "''")
 
         # Requirement SQL (finds violations)
-        condition = f"{col} IS NOT NULL AND TRY_CAST({col} AS VARCHAR) IS NULL"
-        condition = self._apply_condition(condition)
+        condition = self._apply_condition(self._invalid_unicode_condition(col))
 
         requirement_sql = f"""
         WITH invalid AS (
@@ -801,7 +807,7 @@ class FormatStringGenerator(DuckDBCheckGenerator):
 
         # Predicate SQL (for condition mode)
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND TRY_CAST({col} AS VARCHAR) IS NOT NULL"
+            f"{col} IS NOT NULL AND NOT ({self._invalid_unicode_condition(col)})"
         )
 
         return SQLQuery(
@@ -812,9 +818,8 @@ class FormatStringGenerator(DuckDBCheckGenerator):
         """Return SQL to fetch sample violating rows for display"""
         col = self.params.ColumnName
 
-        # Build condition to find violating rows (values that cannot be read as text)
-        condition = f"{col} IS NOT NULL AND TRY_CAST({col} AS VARCHAR) IS NULL"
-        condition = self._apply_condition(condition)
+        # Build condition to find violating rows (values that are not valid Unicode)
+        condition = self._apply_condition(self._invalid_unicode_condition(col))
 
         return f"""
         SELECT {col}
@@ -3939,8 +3944,9 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
         ColumnName: The column containing JSON data
         Path: JSONPath expression (e.g., "$.name" or "$.items[*].label")
 
-    StringHandling sets no character-set requirement; an element that cannot be
-    read as text is a violation.
+    Each non-null element MUST be a JSON string. JSON text is valid UTF-8, so a
+    JSON string value satisfies StringHandling-A-001-M (valid Unicode); numbers,
+    booleans, objects and arrays are violations.
 
     For array paths (e.g., $.items[*].label), validates ALL string elements.
     """
@@ -3955,7 +3961,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
         # Build error message
         message = (
             self.errorMessage
-            or f"{col} at path '{path}' {keyword} contain string values"
+            or f"{col} at path '{path}' {keyword} contain valid Unicode strings"
         )
         msg_sql = message.replace("'", "''")
 
@@ -3978,8 +3984,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                         SELECT 1
                         FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
-                            AND elem::TEXT != 'null'
-                            AND TRY_CAST(elem AS VARCHAR) IS NULL
+                            AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                     )
             )
             SELECT
@@ -3996,8 +4001,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
-                        AND elem::TEXT != 'null'
-                        AND TRY_CAST(elem AS VARCHAR) IS NULL
+                        AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                 )
             """
         else:
@@ -4012,7 +4016,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                     AND json_valid({col}::TEXT)
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
-                    AND TRY_CAST({extracted_value} AS VARCHAR) IS NULL
+                    AND json_type({extracted_value}) <> 'VARCHAR'
             )
             SELECT
                 COUNT(*) AS violations,
@@ -4025,7 +4029,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                 AND json_valid({col}::TEXT)
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
-                AND TRY_CAST({extracted_value} AS VARCHAR) IS NOT NULL
+                AND json_type({extracted_value}) = 'VARCHAR'
             """
 
         return SQLQuery(
