@@ -111,5 +111,86 @@ class TestCompositeConditionScope(unittest.TestCase):
         )
 
 
+class TestNestedCompositeConditionScope(unittest.TestCase):
+    """Rules referenced inside a nested AND/OR of a composite still inherit its Condition."""
+
+    def setUp(self):
+        self.rule_data = load_rule_data_from_file("base_rule_data.json")
+        self.rule_data["ModelDatasets"] = {
+            "CostAndUsage": {"ModelRules": ["SkuId-C-000-C"]}
+        }
+        self.rule_data["ModelRules"] = {
+            "SkuId-C-001-C": _leaf(
+                "SkuId", "CheckNotValue", None, "SkuId MUST NOT be null."
+            ),
+            "SkuMeter-C-001-C": _leaf(
+                "SkuMeter", "CheckNotValue", None, "SkuMeter MUST NOT be null."
+            ),
+            "SkuId-C-000-C": {
+                "Function": "Composite",
+                "Reference": "SkuId",
+                "EntityType": "Column",
+                "Notes": "",
+                "ModelVersionIntroduced": "1.4",
+                "Status": "Active",
+                "ApplicabilityCriteria": [],
+                "Type": "Static",
+                "ValidationCriteria": {
+                    "MustSatisfy": 'When ChargeCategory is "Purchase", SkuId or SkuMeter adheres to the following requirements:',
+                    "Keyword": "MUST",
+                    "Requirement": {
+                        "CheckFunction": "AND",
+                        "Items": [
+                            {
+                                "CheckFunction": "OR",
+                                "Items": [
+                                    {
+                                        "CheckFunction": "CheckModelRule",
+                                        "ModelRuleId": "SkuId-C-001-C",
+                                    },
+                                    {
+                                        "CheckFunction": "CheckModelRule",
+                                        "ModelRuleId": "SkuMeter-C-001-C",
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                    "Condition": {
+                        "CheckFunction": "CheckValue",
+                        "ColumnName": "ChargeCategory",
+                        "Value": "Purchase",
+                    },
+                    "Dependencies": ["SkuId-C-001-C", "SkuMeter-C-001-C"],
+                },
+            },
+        }
+
+        self.spec_rules = SpecRulesFromData(
+            rule_data=self.rule_data,
+            focus_dataset="CostAndUsage",
+            filter_rules=None,
+            applicability_criteria_list=["ALL"],
+        )
+        self.spec_rules.load()
+
+    def test_nested_reference_inherits_condition(self):
+        df = pd.DataFrame(
+            {
+                "ChargeCategory": ["Usage", "Purchase"],
+                "SkuId": [None, "SKU-2"],
+                "SkuMeter": [None, "Meter-2"],
+            }
+        )
+        results = self.spec_rules.validate(focus_data=df)
+
+        for rule_id in ("SkuId-C-001-C", "SkuMeter-C-001-C"):
+            rule_result = results.by_rule_id[rule_id]
+            self.assertTrue(
+                rule_result.get("ok"),
+                f"{rule_id} should PASS but got: {rule_result}",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
