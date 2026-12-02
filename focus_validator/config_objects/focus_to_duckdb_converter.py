@@ -7049,6 +7049,12 @@ class FocusToDuckDBSchemaConverter:
                         f"{rule_id}: AND failed - failed child rules: "
                         f"[{', '.join(failed_children)}]"
                     )
+                elif details.get("row_level_violations"):
+                    details["message"] = (
+                        f"{rule_id}: OR failed - {details['row_level_violations']} "
+                        f"row(s) satisfy none of: "
+                        f"[{', '.join(c.get('rule_id', '<child>') for c in children)}]"
+                    )
                 else:  # any
                     details["message"] = (
                         f"{rule_id}: OR failed - all child rules failed: "
