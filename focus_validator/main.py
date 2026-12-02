@@ -306,7 +306,7 @@ def main() -> None:
         rules_block_remote_download=args.block_download,
         allow_draft_releases=args.allow_draft_releases,
         allow_prerelease_releases=args.allow_prerelease_releases,
-        applicability_criteria=args.applicability_criteria,
+        conditions=args.applicability_criteria,
         explain_mode=args.explain_mode,
         transpile_dialect=args.transpile,
         show_violations=args.show_violations,
@@ -323,7 +323,7 @@ def main() -> None:
             "Retrieving applicability criteria for version %s...", args.validate_version
         )
         try:
-            criteria = validator.get_applicability_criteria()
+            criteria = validator.get_conditions()
             print(
                 "Available applicability criteria for FOCUS version {}:".format(
                     args.validate_version

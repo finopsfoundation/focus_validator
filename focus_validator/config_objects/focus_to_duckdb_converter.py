@@ -5293,7 +5293,7 @@ class FocusToDuckDBSchemaConverter:
         focus_table_name: str = "focus_data",
         pragma_threads: int | None = None,
         explain_mode: bool = False,
-        validated_applicability_criteria: Optional[List[str]] = None,
+        validated_conditions: Optional[List[str]] = None,
         transpile_dialect: Optional[str] = None,
         show_violations: bool = False,
         rules_version: Optional[str] = None,
@@ -5305,7 +5305,7 @@ class FocusToDuckDBSchemaConverter:
         self.pragma_threads = pragma_threads
         self.focus_data = focus_data
         self.table_name = focus_table_name
-        self.validated_applicability_criteria = validated_applicability_criteria or []
+        self.validated_conditions = validated_conditions or []
         self.transpile_dialect = (
             transpile_dialect  # Target dialect for SQL transpilation
         )
@@ -5340,38 +5340,33 @@ class FocusToDuckDBSchemaConverter:
     def _should_include_rule(
         self, rule: Any, parent_edges: Optional[Tuple[Any, ...]] = None
     ) -> bool:
-        """Check if a rule should be included based on applicability criteria.
+        """Check if a rule should be included based on its conditions.
 
         A rule is included if:
-        1. It has no applicability criteria (always included)
-        2. It has applicability criteria that match the provided criteria
+        1. It has no conditions (always included)
+        2. It has conditions that match the provided conditions
 
-        Note: Rules with empty applicability criteria are ALWAYS included,
-        regardless of parent applicability. Parent applicability is only
-        checked for rules that themselves have applicability criteria.
+        Note: Rules with no conditions are ALWAYS included, regardless of
+        their parents' conditions. Parent conditions are only checked for
+        rules that themselves have conditions.
         """
-        # Check if rule has applicability criteria
-        rule_criteria = (
-            rule.applicability_criteria
-            if hasattr(rule, "applicability_criteria") and rule.applicability_criteria
-            else []
-        )
+        rule_conditions = getattr(rule, "conditions", None) or []
 
-        # If rule has no applicability criteria, always include it
-        # Do NOT check parent applicability for such rules
-        if not rule_criteria:
+        # If rule has no conditions, always include it
+        # Do NOT check parent conditions for such rules
+        if not rule_conditions:
             return True
 
-        # Rule has applicability criteria - check if it matches
-        if not self._check_rule_applicability(rule):
+        # Rule has conditions - check if they match
+        if not self._check_rule_conditions(rule):
             return False
 
-        # For rules WITH applicability criteria, also check parent dependencies
+        # For rules WITH conditions, also check parent dependencies
         if parent_edges:
             for parent_rule in self._parent_rules_from_edges(parent_edges):
-                if parent_rule and not self._check_rule_applicability(parent_rule):
+                if parent_rule and not self._check_rule_conditions(parent_rule):
                     self.log.debug(
-                        "Excluding rule %s due to parent %s applicability criteria mismatch",
+                        "Excluding rule %s due to parent %s conditions mismatch",
                         getattr(rule, "rule_id", "<unknown>"),
                         getattr(parent_rule, "rule_id", "<unknown>"),
                     )
@@ -5389,28 +5384,20 @@ class FocusToDuckDBSchemaConverter:
 
         return True
 
-    def _check_rule_applicability(self, rule: Any) -> bool:
-        """Check a single rule's applicability criteria without checking parents."""
-        # Check if rule has applicability criteria
-        rule_criteria = (
-            rule.applicability_criteria
-            if hasattr(rule, "applicability_criteria") and rule.applicability_criteria
-            else []
-        )
+    def _check_rule_conditions(self, rule: Any) -> bool:
+        """Check a single rule's conditions without checking parents."""
+        rule_conditions = getattr(rule, "conditions", None) or []
 
-        # If rule has no applicability criteria, always include it (backwards compatibility)
-        if not rule_criteria:
+        # If rule has no conditions, always include it
+        if not rule_conditions:
             return True
 
-        # If no criteria were provided by user, skip rules that have applicability criteria
-        if not self.validated_applicability_criteria:
+        # If no conditions were provided by user, skip rules that have conditions
+        if not self.validated_conditions:
             return False
 
-        # Include rule if any of its criteria match our validated list
-        return any(
-            criteria in self.validated_applicability_criteria
-            for criteria in rule_criteria
-        )
+        # Include rule if any of its conditions match our validated list
+        return any(name in self.validated_conditions for name in rule_conditions)
 
     # -- lifecycle ------------------------------------------------------------
     def prepare(self, *, conn: duckdb.DuckDBPyConnection, plan: ValidationPlan) -> None:
@@ -6765,7 +6752,7 @@ class FocusToDuckDBSchemaConverter:
         POST-PROCESSING: Apply all result overrides after checks have run.
 
         This is the single location where we handle:
-        1. Non-applicable rules: Skip rules that don't meet applicability criteria
+        1. Non-applicable rules: Skip rules whose conditions are not met
         2. Composite aggregation: Update composites based on child results
         3. Dependency skips: Skip rules whose dependencies failed/skipped
 

@@ -42,7 +42,7 @@ def _spec_rules(model_rules):
         rule_data=rule_data,
         focus_dataset="CostAndUsage",
         filter_rules=None,
-        applicability_criteria_list=["ALL"],
+        conditions_list=["ALL"],
     )
     spec_rules.load()
     return spec_rules

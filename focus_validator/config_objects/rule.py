@@ -64,7 +64,7 @@ class ModelRule(BaseModel):
     entity_type: str = Field(..., alias="EntityType")
     model_version_introduced: str = Field(..., alias="ModelVersionIntroduced")
     status: str = Field(..., alias="Status")
-    applicability_criteria: List[str] = Field(..., alias="ApplicabilityCriteria")
+    conditions: List[str] = Field(..., alias="Conditions")
     type: str = Field(..., alias="Type")
     validation_criteria: ValidationCriteria = Field(..., alias="ValidationCriteria")
     # ---- runtime-only, private storage  ------------

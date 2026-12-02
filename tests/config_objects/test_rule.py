@@ -159,7 +159,7 @@ class TestModelRule(unittest.TestCase):
             "EntityType": "Column",
             "ModelVersionIntroduced": "1.0",
             "Status": "Active",
-            "ApplicabilityCriteria": ["CostAndUsage"],
+            "Conditions": ["CostAndUsage"],
             "Type": "Static",
             "ValidationCriteria": {
                 "MustSatisfy": "All rows",
@@ -179,7 +179,7 @@ class TestModelRule(unittest.TestCase):
         self.assertEqual(rule.entity_type, "Column")
         self.assertEqual(rule.model_version_introduced, "1.0")
         self.assertEqual(rule.status, "Active")
-        self.assertEqual(rule.applicability_criteria, ["CostAndUsage"])
+        self.assertEqual(rule.conditions, ["CostAndUsage"])
         self.assertEqual(rule.type, "Static")
         self.assertIsInstance(rule.validation_criteria, ValidationCriteria)
 
@@ -280,7 +280,7 @@ class TestModelRule(unittest.TestCase):
             "entity_type",
             "model_version_introduced",
             "status",
-            "applicability_criteria",
+            "conditions",
             "type",
             "validation_criteria",
         }
@@ -508,7 +508,7 @@ class TestIntegrationScenarios(unittest.TestCase):
             "EntityType": "Column",
             "ModelVersionIntroduced": "1.0",
             "Status": "Active",
-            "ApplicabilityCriteria": ["CostAndUsage"],
+            "Conditions": ["CostAndUsage"],
             "Type": "Static",
             "ValidationCriteria": criteria_data,
         }
@@ -540,7 +540,7 @@ class TestIntegrationScenarios(unittest.TestCase):
             "EntityType": "Row",
             "ModelVersionIntroduced": "1.0",
             "Status": "Active",
-            "ApplicabilityCriteria": ["CostAndUsage", "BillingExport"],
+            "Conditions": ["CostAndUsage", "BillingExport"],
             "Type": "Dynamic",
             "ValidationCriteria": {
                 "MustSatisfy": "Any row",
@@ -586,7 +586,7 @@ class TestIntegrationScenarios(unittest.TestCase):
                 "EntityType": "Column",
                 "ModelVersionIntroduced": "1.0",
                 "Status": "InvalidStatus",  # Not a valid status
-                "ApplicabilityCriteria": ["CostAndUsage"],
+                "Conditions": ["CostAndUsage"],
                 "Type": "Static",
                 "ValidationCriteria": {
                     "MustSatisfy": "All rows",

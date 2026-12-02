@@ -2,6 +2,11 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
+from focus_validator.config_objects.conditions import (
+    CONDITIONS_KEY,
+    normalize_model_conditions,
+    resolve_conditions,
+)
 from focus_validator.config_objects.focus_to_duckdb_converter import (
     FocusToDuckDBSchemaConverter,
 )
@@ -63,7 +68,7 @@ class SpecRulesFromData:
         rule_data: Dict[str, Any],
         focus_dataset: str,
         filter_rules: Optional[str] = None,
-        applicability_criteria_list: Optional[List[str]] = None,
+        conditions_list: Optional[List[str]] = None,
     ):
         """
         Initialize with rule data directly.
@@ -72,18 +77,19 @@ class SpecRulesFromData:
             rule_data: Complete FOCUS conformance rules JSON data structure
             focus_dataset: Dataset name (e.g., "CostAndUsage")
             filter_rules: Optional rule filtering
-            applicability_criteria_list: Optional applicability criteria
+            conditions_list: Optional conditions (or ["ALL"])
         """
         self.rule_data = rule_data
         self.focus_dataset = focus_dataset
         self.filter_rules = filter_rules
-        self.applicability_criteria_list = applicability_criteria_list or []
+        self.conditions_list = conditions_list or []
         self.plan: Optional[ValidationPlan] = None
         self._validated_criteria_cache: Optional[List[str]] = None
 
     def load_rules(self) -> ValidationPlan:
         """Load rules from the provided data (no file I/O)."""
         # Use the same logic as JsonLoader but with in-memory data
+        normalize_model_conditions(self.rule_data)
         datasets = self.rule_data.get("ModelDatasets", {})
         if self.focus_dataset not in datasets:
             raise ValueError(
@@ -94,21 +100,7 @@ class SpecRulesFromData:
         dataset_rules = dataset.get("ModelRules", [])
         rules_dict = self.rule_data.get("ModelRules", {})
         checkfunctions_dict = self.rule_data.get("CheckFunctions", {})
-        applicability_criteria_dict = self.rule_data.get("ApplicabilityCriteria", {})
-
-        # Validate applicability criteria (same logic as JsonLoader)
-        validated_criteria = []
-        if self.applicability_criteria_list:
-            # Check if 'ALL' is specified (case insensitive) - must be the only item
-            if (
-                len(self.applicability_criteria_list) == 1
-                and self.applicability_criteria_list[0].upper() == "ALL"
-            ):
-                validated_criteria = list(applicability_criteria_dict.keys())
-            else:
-                for criteria in self.applicability_criteria_list:
-                    if criteria in applicability_criteria_dict:
-                        validated_criteria.append(criteria)
+        validated_criteria = self._get_validated_criteria()
 
         # Build dependency resolver
         from focus_validator.config_objects.rule_dependency_resolver import (
@@ -118,7 +110,7 @@ class SpecRulesFromData:
         resolver = RuleDependencyResolver(
             dataset_rules=dataset_rules,
             raw_rules_data=rules_dict,
-            validated_applicability_criteria=validated_criteria,
+            validated_conditions=validated_criteria,
         )
 
         # Build dependency graph (the constructor already calls collectDatasetRules)
@@ -155,24 +147,15 @@ class SpecRulesFromData:
         self.load_rules()
 
     def _get_validated_criteria(self) -> List[str]:
-        """Get the validated applicability criteria, handling ALL expansion."""
+        """Get the validated conditions, handling ALL expansion."""
         if self._validated_criteria_cache is not None:
             return self._validated_criteria_cache
 
-        # If not cached, re-compute (this shouldn't happen normally)
-        applicability_criteria_dict = self.rule_data.get("ApplicabilityCriteria", {})
-        validated_criteria = []
-        if self.applicability_criteria_list:
-            if (
-                len(self.applicability_criteria_list) == 1
-                and self.applicability_criteria_list[0].upper() == "ALL"
-            ):
-                validated_criteria = list(applicability_criteria_dict.keys())
-            else:
-                for criteria in self.applicability_criteria_list:
-                    if criteria in applicability_criteria_dict:
-                        validated_criteria.append(criteria)
-        return validated_criteria
+        normalize_model_conditions(self.rule_data)
+        resolved, _ = resolve_conditions(
+            self.conditions_list, (self.rule_data.get(CONDITIONS_KEY) or {}).keys()
+        )
+        return resolved
 
     def validate(
         self,
@@ -206,7 +189,7 @@ class SpecRulesFromData:
         plan = self.plan
         results_by_idx: Dict[int, Dict[str, Any]] = {}
 
-        # Get the resolved applicability criteria from the dependency resolver
+        # Get the resolved conditions
         # which already handled the "ALL" expansion in load_rules()
         from focus_validator.config_objects.rule_dependency_resolver import (
             RuleDependencyResolver,
@@ -217,12 +200,12 @@ class SpecRulesFromData:
             .get(self.focus_dataset, {})
             .get("ModelRules", []),
             raw_rules_data=self.rule_data.get("ModelRules", {}),
-            validated_applicability_criteria=self._get_validated_criteria(),
+            validated_conditions=self._get_validated_criteria(),
         )
 
         converter = FocusToDuckDBSchemaConverter(
             focus_data=focus_data,
-            validated_applicability_criteria=self._get_validated_criteria(),
+            validated_conditions=self._get_validated_criteria(),
             show_violations=False,  # Default for tests
         )
         # Always create a fresh connection to avoid test interference

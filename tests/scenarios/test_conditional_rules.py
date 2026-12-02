@@ -55,7 +55,7 @@ class TestConditionalRulesScenarios(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules="BilledCost-C-005-C",
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         self.spec_rules.load()
 

@@ -56,7 +56,7 @@ class TestFormatUnitIntegration(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         spec_rules.load()
 
@@ -96,7 +96,7 @@ terabyte
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         spec_rules.load()
 
@@ -137,7 +137,7 @@ terabyte
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         spec_rules.load()
 

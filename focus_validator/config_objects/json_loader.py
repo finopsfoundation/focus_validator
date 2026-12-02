@@ -8,6 +8,7 @@ from focus_validator.config_objects.rule_dependency_resolver import (
     RuleDependencyResolver,
 )
 
+from .conditions import CONDITIONS_KEY, normalize_model_conditions, resolve_conditions
 from .plan_builder import ValidationPlan
 
 
@@ -21,14 +22,41 @@ class JsonLoader:
 
         with open(json_rule_file, "r", encoding="utf-8") as f:
             data = json.load(f)
+        if isinstance(data, dict):
+            normalize_model_conditions(data)
         return data
+
+    @staticmethod
+    def _resolve_requested_conditions(
+        model_data: Dict[str, Any], conditions_list: Optional[List[str]]
+    ) -> List[str]:
+        """Resolve requested conditions against the model, logging the outcome."""
+        available = list((model_data.get(CONDITIONS_KEY) or {}).keys())
+        resolved, unknown = resolve_conditions(conditions_list, available)
+        for name in unknown:
+            JsonLoader.log.warning(
+                "Condition '%s' not found in rules file. Available: %s",
+                name,
+                available,
+            )
+        if not conditions_list:
+            JsonLoader.log.info(
+                "No conditions specified. Rules with conditions will be skipped."
+            )
+        elif not resolved:
+            JsonLoader.log.warning(
+                "No valid conditions found. Rules with conditions will be skipped."
+            )
+        else:
+            JsonLoader.log.info("Using conditions (%d): %s", len(resolved), resolved)
+        return resolved
 
     @staticmethod
     def load_json_rules_with_dependencies(
         json_rule_file: str,
         focus_dataset: Optional[str] = "",
         filter_rules: Optional[str] = None,
-        applicability_criteria_list: Optional[List[str]] = None,
+        conditions_list: Optional[List[str]] = None,
     ) -> ValidationPlan:
         """
         Load CR JSON, build the dependency graph with RuleDependencyResolver,
@@ -48,53 +76,15 @@ class JsonLoader:
         dataset_rules = dataset.get("ModelRules", [])
         rules_dict = model_data.get("ModelRules", {})
         checkfunctions_dict = OrderedDict(model_data.get("CheckFunctions", {}))
-        applicability_criteria_dict = OrderedDict(
-            model_data.get("ApplicabilityCriteria", {})
+        validated_conditions = JsonLoader._resolve_requested_conditions(
+            model_data, conditions_list
         )
-
-        # ---- validate and filter applicability criteria ----------------------
-        validated_criteria = []
-        if applicability_criteria_list:
-            # Check if 'ALL' is specified (case insensitive)
-            if (
-                len(applicability_criteria_list) == 1
-                and applicability_criteria_list[0].upper() == "ALL"
-            ):
-                validated_criteria = list(applicability_criteria_dict.keys())
-                JsonLoader.log.info(
-                    "Using ALL applicability criteria (%d total): %s",
-                    len(validated_criteria),
-                    validated_criteria,
-                )
-            else:
-                for criteria in applicability_criteria_list:
-                    if criteria in applicability_criteria_dict:
-                        validated_criteria.append(criteria)
-                        JsonLoader.log.info(
-                            "Using applicability criteria: %s", criteria
-                        )
-                    else:
-                        JsonLoader.log.warning(
-                            "Applicability criteria '%s' not found in rules file. Available: %s",
-                            criteria,
-                            list(applicability_criteria_dict.keys()),
-                        )
-                if not validated_criteria:
-                    JsonLoader.log.warning(
-                        "No valid applicability criteria found. Rules with applicability criteria will be skipped."
-                    )
-        else:
-            # If no criteria specified, pass empty list (rules with criteria will be skipped)
-            JsonLoader.log.info(
-                "No applicability criteria specified. Rules with applicability criteria will be skipped."
-            )
-            validated_criteria = []
 
         # ---- build dependency graph (closure + diagnostics) --------------------
         resolver = RuleDependencyResolver(
             dataset_rules=dataset_rules,
             raw_rules_data=rules_dict,
-            validated_applicability_criteria=validated_criteria,
+            validated_conditions=validated_conditions,
         )
         resolver.buildDependencyGraph(target_rule_prefix=filter_rules)
         relevant_rules = resolver.getRelevantRules()  # Dict[str, ModelRule]
@@ -127,7 +117,7 @@ class JsonLoader:
         json_rule_file: str,
         focus_dataset: Optional[str] = "",
         filter_rules: Optional[str] = None,
-        applicability_criteria_list: Optional[List[str]] = None,
+        conditions_list: Optional[List[str]] = None,
     ) -> Tuple[ValidationPlan, Dict[str, str], Dict[str, Any]]:
         """
         Load CR JSON, build the dependency graph with RuleDependencyResolver,
@@ -150,53 +140,15 @@ class JsonLoader:
         dataset_rules = dataset.get("ModelRules", [])
         rules_dict = model_data.get("ModelRules", {})
         checkfunctions_dict = OrderedDict(model_data.get("CheckFunctions", {}))
-        applicability_criteria_dict = OrderedDict(
-            model_data.get("ApplicabilityCriteria", {})
+        validated_conditions = JsonLoader._resolve_requested_conditions(
+            model_data, conditions_list
         )
-
-        # ---- validate and filter applicability criteria ----------------------
-        validated_criteria = []
-        if applicability_criteria_list:
-            # Check if 'ALL' is specified (case insensitive)
-            if (
-                len(applicability_criteria_list) == 1
-                and applicability_criteria_list[0].upper() == "ALL"
-            ):
-                validated_criteria = list(applicability_criteria_dict.keys())
-                JsonLoader.log.info(
-                    "Using ALL applicability criteria (%d total): %s",
-                    len(validated_criteria),
-                    validated_criteria,
-                )
-            else:
-                for criteria in applicability_criteria_list:
-                    if criteria in applicability_criteria_dict:
-                        validated_criteria.append(criteria)
-                        JsonLoader.log.info(
-                            "Using applicability criteria: %s", criteria
-                        )
-                    else:
-                        JsonLoader.log.warning(
-                            "Applicability criteria '%s' not found in rules file. Available: %s",
-                            criteria,
-                            list(applicability_criteria_dict.keys()),
-                        )
-                if not validated_criteria:
-                    JsonLoader.log.warning(
-                        "No valid applicability criteria found. Rules with applicability criteria will be skipped."
-                    )
-        else:
-            # If no criteria specified, pass empty list (rules with criteria will be skipped)
-            JsonLoader.log.info(
-                "No applicability criteria specified. Rules with applicability criteria will be skipped."
-            )
-            validated_criteria = []
 
         # ---- build dependency graph (closure + diagnostics) --------------------
         resolver = RuleDependencyResolver(
             dataset_rules=dataset_rules,
             raw_rules_data=rules_dict,
-            validated_applicability_criteria=validated_criteria,
+            validated_conditions=validated_conditions,
         )
         resolver.buildDependencyGraph(target_rule_prefix=filter_rules)
         relevant_rules = resolver.getRelevantRules()  # Dict[str, ModelRule]

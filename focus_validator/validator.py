@@ -5,6 +5,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import sqlglot
 
+from focus_validator.config_objects.conditions import (
+    CONDITIONS_KEY,
+    parse_conditions_arg,
+)
 from focus_validator.data_loaders import data_loader
 from focus_validator.outputter.outputter import Outputter
 from focus_validator.rules.spec_rules import SpecRules, ValidationResults
@@ -39,7 +43,7 @@ class Validator:
         allow_draft_releases: bool = False,
         allow_prerelease_releases: bool = False,
         column_namespace: Optional[str] = None,
-        applicability_criteria: Optional[str] = None,
+        conditions: Optional[str] = None,
         explain_mode: bool = False,
         transpile_dialect: Optional[str] = None,
         show_violations: bool = False,
@@ -79,9 +83,10 @@ class Validator:
         if rules_force_remote_download:
             self.log.info("Force remote download enabled")
 
-        # Store original criteria string for processing after SpecRules creation
-        self._original_applicability_criteria = applicability_criteria
-        self.applicability_criteria_list = None
+        # Conditions as a list; "ALL" is resolved against the model when it loads
+        self.conditions_list = parse_conditions_arg(conditions)
+        if self.conditions_list:
+            self.log.info("Conditions filter: %s", self.conditions_list)
 
         self.rules_version = rules_version
         self.spec_rules = SpecRules(
@@ -96,43 +101,10 @@ class Validator:
             allow_draft_releases=allow_draft_releases,
             allow_prerelease_releases=allow_prerelease_releases,
             column_namespace=column_namespace,
-            applicability_criteria_list=None,  # Will be set later
+            conditions_list=self.conditions_list,
             transpile_dialect=self.transpile_dialect,
         )
 
-        # Process applicability criteria after SpecRules is created
-        if self._original_applicability_criteria:
-            if self._original_applicability_criteria.strip().upper() == "ALL":
-                # Load all available criteria from the JSON file
-                try:
-                    all_criteria = self.get_applicability_criteria()
-                    self.applicability_criteria_list = list(all_criteria.keys())
-                    self.log.info(
-                        "Using ALL applicability criteria (%d total): %s",
-                        len(self.applicability_criteria_list),
-                        self.applicability_criteria_list,
-                    )
-                except Exception as e:
-                    self.log.warning(
-                        "Failed to load all applicability criteria: %s. Proceeding with empty list.",
-                        str(e),
-                    )
-                    self.applicability_criteria_list = []
-            else:
-                self.applicability_criteria_list = [
-                    criteria.strip()
-                    for criteria in self._original_applicability_criteria.split(",")
-                    if criteria.strip()
-                ]
-                self.log.info(
-                    "Applicability criteria filter: %s",
-                    self.applicability_criteria_list,
-                )
-
-            # Update the SpecRules with the processed criteria
-            self.spec_rules.applicability_criteria_list = (
-                self.applicability_criteria_list
-            )
         self.outputter = Outputter(
             output_type=output_type,
             output_destination=output_destination,
@@ -460,15 +432,13 @@ class Validator:
         )
         return local_versions, remote_versions
 
-    def get_applicability_criteria(self) -> Dict[str, str]:
-        """Get available applicability criteria for the configured FOCUS version.
+    def get_conditions(self) -> Dict[str, Any]:
+        """Get available conditions for the configured FOCUS version.
 
         Returns:
-            Dict mapping criteria ID to description
+            Dict mapping condition ID to its definition (including Description)
         """
-        self.log.debug(
-            "Retrieving applicability criteria for version %s...", self.rules_version
-        )
+        self.log.debug("Retrieving conditions for version %s...", self.rules_version)
 
         # Get the JSON file path
         json_file_path = self.spec_rules.get_spec_rules_path()
@@ -478,16 +448,16 @@ class Validator:
 
         model_data = JsonLoader.load_json_rules(json_file_path)
 
-        # Extract applicability criteria
-        applicability_criteria = model_data.get("ApplicabilityCriteria", {})
+        # Extract conditions
+        conditions = model_data.get(CONDITIONS_KEY, {})
 
-        if not applicability_criteria:
+        if not conditions:
             raise ValueError(
-                f"No applicability criteria found in FOCUS version {self.rules_version}"
+                f"No conditions found in FOCUS version {self.rules_version}"
             )
 
-        self.log.debug("Found %d applicability criteria", len(applicability_criteria))
-        return dict(applicability_criteria)
+        self.log.debug("Found %d conditions", len(conditions))
+        return dict(conditions)
 
     def _transpile_sql(self, sql: str, target_dialect: str) -> str:
         """Transpile SQL from DuckDB dialect to target dialect using SQLGlot.

@@ -42,7 +42,7 @@ class TestColumnPresence(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         self.spec_rules.load()
 
@@ -64,7 +64,7 @@ class TestColumnPresence(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=[],
+            conditions_list=[],
         )
         self.spec_rules.load()
 
@@ -101,7 +101,7 @@ class TestColumnPresence(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=[],
+            conditions_list=[],
         )
         self.spec_rules.load()
 
@@ -138,7 +138,7 @@ class TestColumnPresence(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=None,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         self.spec_rules.load()
 

@@ -7,6 +7,7 @@ import duckdb  # type: ignore[import-untyped]
 import requests
 
 from focus_validator.config_objects import JsonLoader, ModelRule
+from focus_validator.config_objects.conditions import CONDITIONS_KEY, resolve_conditions
 from focus_validator.config_objects.focus_to_duckdb_converter import (
     FocusToDuckDBSchemaConverter,
 )
@@ -50,7 +51,7 @@ class SpecRules:
         allow_draft_releases,
         allow_prerelease_releases,
         column_namespace,
-        applicability_criteria_list=None,
+        conditions_list=None,
         transpile_dialect=None,
     ):
         self.rule_set_path = rule_set_path
@@ -64,7 +65,7 @@ class SpecRules:
         self.rules_file_suffix = rules_file_suffix
         self.focus_dataset = focus_dataset
         self.filter_rules = filter_rules
-        self.applicability_criteria_list = applicability_criteria_list or []
+        self.conditions_list = conditions_list or []
         self.transpile_dialect = transpile_dialect
         self.json_rule_file = os.path.join(
             self.rule_set_path,
@@ -421,8 +422,12 @@ class SpecRules:
                 json_rule_file=self.json_rule_file,
                 focus_dataset=self.focus_dataset,
                 filter_rules=self.filter_rules,
-                applicability_criteria_list=self.applicability_criteria_list,
+                conditions_list=self.conditions_list,
             )
+        )
+        # Resolve "ALL" and drop names the model does not define
+        self.conditions_list, _ = resolve_conditions(
+            self.conditions_list, (model_data.get(CONDITIONS_KEY) or {}).keys()
         )
 
         # Extract FOCUS version and model version from Details (already parsed above)
@@ -484,7 +489,7 @@ class SpecRules:
         results_by_idx: Dict[int, Dict[str, Any]] = {}
         converter = FocusToDuckDBSchemaConverter(
             focus_data=focus_data,
-            validated_applicability_criteria=self.applicability_criteria_list,
+            validated_conditions=self.conditions_list,
             transpile_dialect=self.transpile_dialect,
             show_violations=show_violations,
             rules_version=self.rules_version,
@@ -623,7 +628,7 @@ class SpecRules:
         converter = FocusToDuckDBSchemaConverter(
             focus_data=None,  # No data needed for explain mode
             explain_mode=True,
-            validated_applicability_criteria=self.applicability_criteria_list,
+            validated_conditions=self.conditions_list,
             transpile_dialect=self.transpile_dialect,
             show_violations=False,  # Not relevant for explain mode
             rules_version=self.rules_version,

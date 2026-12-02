@@ -27,7 +27,7 @@ class TestJsonLoader(unittest.TestCase):
                     "EntityType": "Column",
                     "ModelVersionIntroduced": "1.0",
                     "Status": "Active",
-                    "ApplicabilityCriteria": ["CostAndUsage"],
+                    "Conditions": ["CostAndUsage"],
                     "Type": "Static",
                     "ValidationCriteria": {
                         "MustSatisfy": "All rows",

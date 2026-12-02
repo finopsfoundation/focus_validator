@@ -36,7 +36,7 @@ class TestBareAndConditionBundledModel(unittest.TestCase):
             rule_data=self.rule_data,
             focus_dataset="CostAndUsage",
             filter_rules=RULE_ID,
-            applicability_criteria_list=["ALL"],
+            conditions_list=["ALL"],
         )
         spec_rules.load()
         df = pd.DataFrame(

@@ -238,12 +238,12 @@ class RuleDependencyResolver:
         self,
         dataset_rules: Dict[str, Any],
         raw_rules_data: Dict[str, Any],
-        validated_applicability_criteria: Optional[List[str]] = None,
+        validated_conditions: Optional[List[str]] = None,
     ):
         self.log = logging.getLogger(f"{__name__}.{self.__class__.__qualname__}")
         self.dataset_rules = dataset_rules
         self.raw_rules_data = raw_rules_data
-        self.validated_applicability_criteria = validated_applicability_criteria or []
+        self.validated_conditions = validated_conditions or []
         self.rules = self.collectDatasetRules(raw_rules_data)
         self.dependency_graph: Dict[str, set] = defaultdict(
             set
@@ -267,7 +267,7 @@ class RuleDependencyResolver:
             rule_data = raw_rules_data.get(rule_id)
             if rule_data is not None:
                 rule = ModelRule.model_validate(rule_data).with_rule_id(rule_id)
-                # Always include the rule - let the converter handle applicability filtering with SkippedNonApplicableCheck
+                # Always include the rule - let the converter handle condition filtering with SkippedNonApplicableCheck
                 relevant_rules[rule_id] = rule
                 rule_dependencies = relevant_rules[
                     rule_id
@@ -291,7 +291,7 @@ class RuleDependencyResolver:
             dep_rule_data = raw_rules_data.get(dep_id)
             if dep_rule_data is not None and dep_id not in relevant_rules:
                 dep_rule = ModelRule.model_validate(dep_rule_data).with_rule_id(dep_id)
-                # Always include the dependency rule - let the converter handle applicability filtering with SkippedNonApplicableCheck
+                # Always include the dependency rule - let the converter handle condition filtering with SkippedNonApplicableCheck
                 relevant_rules[dep_id] = dep_rule
                 rule_dependencies = relevant_rules[
                     dep_id
