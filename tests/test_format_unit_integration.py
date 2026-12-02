@@ -131,6 +131,7 @@ terabyte
         # Should have violations for invalid units ('invalid-unit' and 'terabyte')
         # The exact count might vary based on our test data, but should be > 0
         self.assertGreater(rule_result["details"]["violations"], 0)
+
     def test_format_unit_accepts_spec_compound_examples(self):
         """Compound units from the FOCUS Unit Format examples pass; a singular second unit does not."""
         spec_rules = SpecRulesFromData(
@@ -146,6 +147,7 @@ GB-Hours
 MB-Days
 Request-Tokens
 Core-Hours/Day
+Core-Hours/3 Months
 1000 Request-Tokens
 Request-Token
 """
@@ -154,3 +156,19 @@ Request-Token
 
         rule_result = results.by_rule_id["ConsumedUnit-C-003-O"]
         self.assertEqual(rule_result["details"]["violations"], 1)
+
+    def test_unit_format_regex_is_identical_across_generators(self):
+        """The three copies of _generate_unit_format_regex must stay in sync."""
+        from focus_validator.config_objects.focus_to_duckdb_converter import (
+            FormatUnitGenerator,
+            JSONCheckPathUnitFormatGenerator,
+            JSONFormatUnitGenerator,
+        )
+
+        # The method does not use instance state, so call it unbound.
+        expected = FormatUnitGenerator._generate_unit_format_regex(None)
+        for generator in (JSONCheckPathUnitFormatGenerator, JSONFormatUnitGenerator):
+            with self.subTest(generator=generator.__name__):
+                self.assertEqual(
+                    generator._generate_unit_format_regex(None), expected
+                )
