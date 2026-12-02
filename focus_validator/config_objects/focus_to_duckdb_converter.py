@@ -40,6 +40,19 @@ class DependencyRef(NamedTuple):
     referenced_rule_id: str
 
 
+def _json_text_sql(col: str) -> str:
+    """SQL rendering a column as JSON text for json_valid.
+
+    STRUCT/MAP columns (e.g. Parquet maps) cast to VARCHAR as non-JSON struct
+    literals, so render them with to_json(). Other types keep their VARCHAR
+    text, so DATE or BLOB values are not accepted as JSON strings.
+    """
+    return (
+        f"CASE WHEN regexp_matches(typeof({col}), '^(STRUCT|MAP)\\(') "
+        f"THEN CAST(to_json({col}) AS VARCHAR) ELSE CAST({col} AS VARCHAR) END"
+    )
+
+
 def _compact_json(data: dict, max_len: int = 600) -> str:
     s = json.dumps(data, indent=2, ensure_ascii=False)
     if len(s) <= max_len:
@@ -577,11 +590,7 @@ class TypeJSONCheckGenerator(DuckDBCheckGenerator):
         message = self.errorMessage or f"{col} {keyword} be of type JSON."
         msg_sql = message.replace("'", "''")
 
-        # STRUCT/MAP columns (e.g. from Parquet) cast to JSON but render as non-JSON VARCHAR
-        condition = (
-            f"{col} IS NOT NULL AND TRY_CAST({col} AS JSON) IS NULL "
-            f"AND NOT json_valid(CAST({col} AS VARCHAR))"
-        )
+        condition = f"{col} IS NOT NULL AND NOT json_valid({_json_text_sql(col)})"
         condition = self._apply_condition(condition)
         self.violation_sql = condition
 
@@ -598,8 +607,7 @@ class TypeJSONCheckGenerator(DuckDBCheckGenerator):
         """
 
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND (TRY_CAST({col} AS JSON) IS NOT NULL "
-            f"OR json_valid(CAST({col} AS VARCHAR)))"
+            f"{col} IS NOT NULL AND json_valid({_json_text_sql(col)})"
         )
 
         return SQLQuery(
@@ -1160,10 +1168,8 @@ class FormatJSONGenerator(DuckDBCheckGenerator):
         message = self.errorMessage or f"{col} {keyword} be valid JSON format"
         msg_sql = message.replace("'", "''")
 
-        # STRUCT/MAP columns (e.g. from Parquet) cast to JSON but render as non-JSON VARCHAR
         invalid_predicate = (
-            f"{col} IS NOT NULL AND TRY_CAST({col} AS JSON) IS NULL "
-            f"AND NOT json_valid(CAST({col} AS VARCHAR))"
+            f"{col} IS NOT NULL AND NOT json_valid({_json_text_sql(col)})"
         )
         condition = self._apply_condition(invalid_predicate)
 
@@ -1180,8 +1186,7 @@ class FormatJSONGenerator(DuckDBCheckGenerator):
         """
 
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND (TRY_CAST({col} AS JSON) IS NOT NULL "
-            f"OR json_valid(CAST({col} AS VARCHAR)))"
+            f"{col} IS NOT NULL AND json_valid({_json_text_sql(col)})"
         )
 
         return SQLQuery(
