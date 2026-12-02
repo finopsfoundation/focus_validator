@@ -7,6 +7,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from focus_validator.exceptions import RuleDependencyCycleError
+
+from .graph_cycles import find_simple_cycle, strongly_connected_components
 from .rule import ModelRule
 
 Predicate = Callable[[dict], bool]
@@ -100,8 +103,43 @@ class PlanGraph:
 
         if len(order) != len(self.nodes):
             blocked = [n for n, d in indeg.items() if d > 0]
-            raise ValueError(f"Active-edge cycle detected; blocked nodes: {blocked}")
+            raise RuleDependencyCycleError(
+                self._dependency_loops(blocked, active_predicate, exec_ctx), blocked
+            )
         return order, layers
+
+    def _dependency_loops(
+        self,
+        blocked: List[str],
+        active_predicate: Callable[[EdgeCtx, dict], bool],
+        exec_ctx: dict,
+    ) -> List[Tuple[List[str], List[str]]]:
+        """Find the loops among blocked nodes, as (members, path) pairs.
+
+        An edge (parent, child) means the child depends on the parent, so the
+        path follows child -> parent and reads "depends on".
+        """
+        blocked_set = set(blocked)
+        depends_on: Dict[str, List[str]] = {n: [] for n in sorted(blocked_set)}
+        for (parent, child), ectx in self.edges.items():
+            if (
+                parent in blocked_set
+                and child in blocked_set
+                and active_predicate(ectx, exec_ctx)
+            ):
+                depends_on[child].append(parent)
+        for parents in depends_on.values():
+            parents.sort()
+
+        loops = []
+        for comp in strongly_connected_components(depends_on):
+            if len(comp) < 2:
+                continue
+            members = sorted(comp)
+            path = find_simple_cycle(depends_on, members) or []
+            loops.append((members, path))
+        loops.sort(key=lambda loop: (-len(loop[0]), loop[0]))
+        return loops
 
 
 class PlanBuilder:

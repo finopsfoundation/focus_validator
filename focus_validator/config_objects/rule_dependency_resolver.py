@@ -2,6 +2,8 @@ import logging
 from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .graph_cycles import find_simple_cycle as _find_simple_cycle
+from .graph_cycles import strongly_connected_components as _tarjan_scc
 from .plan_builder import (
     PlanBuilder,
     ValidationPlan,
@@ -11,44 +13,6 @@ from .plan_builder import (
 from .rule import ModelRule
 
 log = logging.getLogger(__name__)
-
-
-def _tarjan_scc(graph: Dict[str, Set[str]]) -> List[List[str]]:
-    r"""Tarjan SCC for cycle diagnostics."""
-    index = 0
-    stack: List[str] = []
-    onstack: Set[str] = set()
-    indices: Dict[str, int] = {}
-    lowlink: Dict[str, int] = {}
-    sccs: List[List[str]] = []
-
-    def strongconnect(v: str):
-        nonlocal index
-        indices[v] = index
-        lowlink[v] = index
-        index += 1
-        stack.append(v)
-        onstack.add(v)
-        for w in graph.get(v, ()):
-            if w not in indices:
-                strongconnect(w)
-                lowlink[v] = min(lowlink[v], lowlink[w])
-            elif w in onstack:
-                lowlink[v] = min(lowlink[v], indices[w])
-        if lowlink[v] == indices[v]:
-            comp: List[str] = []
-            while True:
-                w = stack.pop()
-                onstack.discard(w)
-                comp.append(w)
-                if w == v:
-                    break
-            sccs.append(comp)
-
-    for v in graph.keys():
-        if v not in indices:
-            strongconnect(v)
-    return sccs
 
 
 def _build_reverse_graph(graph: Dict[str, Set[str]]) -> Dict[str, Set[str]]:
@@ -116,45 +80,6 @@ def _log_sccs(graph: Dict[str, Set[str]], *, top_k: int = 10) -> List[List[str]]
 
 def _restrict_graph(graph: Dict[str, Set[str]], nodes: Set[str]) -> Dict[str, Set[str]]:
     return {n: set(d for d in graph.get(n, ()) if d in nodes) for n in nodes}
-
-
-def _find_simple_cycle(
-    graph: Dict[str, Set[str]], nodes: List[str]
-) -> Optional[List[str]]:
-    r"""Return one simple cycle within the subgraph induced by `nodes`, if any."""
-    target = set(nodes)
-    visited: Set[str] = set()
-    stack: List[str] = []
-    onpath: Set[str] = set()
-
-    def dfs(u: str) -> Optional[List[str]]:
-        visited.add(u)
-        stack.append(u)
-        onpath.add(u)
-        for v in graph.get(u, ()):
-            if v not in target:
-                continue
-            if v not in visited:
-                cyc = dfs(v)
-                if cyc:
-                    return cyc
-            elif v in onpath:
-                # reconstruct cycle v -> ... -> u -> v
-                idx = len(stack) - 1
-                while idx >= 0 and stack[idx] != v:
-                    idx -= 1
-                if idx >= 0:
-                    return stack[idx:] + [v]
-        onpath.remove(u)
-        stack.pop()
-        return None
-
-    for n in nodes:
-        if n not in visited:
-            cyc = dfs(n)
-            if cyc:
-                return cyc
-    return None
 
 
 def _export_scc_dot(

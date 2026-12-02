@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from importlib import resources as ir
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, NoReturn, Optional, Tuple
 
 import yaml
 
@@ -21,6 +21,7 @@ from focus_validator.config_objects.conditions import (
     parse_conditions_arg,
     resolve_conditions,
 )
+from focus_validator.exceptions import RuleDependencyCycleError
 from focus_validator.validator import (
     COLUMN_NAMESPACE_WARNING,
     DEFAULT_VERSION_SETS_PATH,
@@ -152,6 +153,13 @@ def _check_conditions_known(
             f"Unknown {terms.label} for FOCUS {args.validate_version}: "
             f"{', '.join(unknown)}. Run with {terms.show_option} to list them."
         )
+
+
+def _exit_on_dependency_loop(error: RuleDependencyCycleError) -> NoReturn:
+    """Report a dependency loop in the rules model and exit without a traceback."""
+    logging.getLogger(__name__).error("Rules model has a dependency loop: %s", error)
+    print(f"Error: {error}", file=sys.stderr)
+    sys.exit(1)
 
 
 def main() -> None:
@@ -433,6 +441,8 @@ def main() -> None:
             # Output the results
             validator.print_sql_explanations(explain_results, verbose=False)
 
+        except RuleDependencyCycleError as e:
+            _exit_on_dependency_loop(e)
         except Exception as e:
             duration = time.time() - startTime
             log.error("Explain mode failed after %.3f seconds: %s", duration, str(e))
@@ -445,6 +455,8 @@ def main() -> None:
             duration = time.time() - startTime
             log.info("Validation completed in %.3f seconds", duration)
 
+        except RuleDependencyCycleError as e:
+            _exit_on_dependency_loop(e)
         except Exception as e:
             duration = time.time() - startTime
             log.error("Validation failed after %.3f seconds: %s", duration, str(e))
