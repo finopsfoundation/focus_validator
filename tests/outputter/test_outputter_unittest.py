@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 import tempfile
 import os
+from types import SimpleNamespace
 
 from focus_validator.outputter.outputter_unittest import UnittestOutputter, UnittestFormatter
 from focus_validator.config_objects.rule import ChecklistObject, ChecklistObjectStatus, ModelRule, InvalidRule
@@ -302,7 +303,10 @@ class TestUnittestOutputter(unittest.TestCase):
         without_error = self.create_mock_checklist_object("Fail-002-M", "failed")
 
         mock_result_set = Mock()
-        mock_result_set.checklist = {"Fail-001-M": with_error, "Fail-002-M": without_error}
+        mock_result_set.checklist = {
+            "Fail-001-M": with_error,
+            "Fail-002-M": without_error,
+        }
 
         self.outputter.write(mock_result_set)
 
@@ -311,6 +315,43 @@ class TestUnittestOutputter(unittest.TestCase):
         self.assertEqual(messages["Fail-001-M"], "BilledCost MUST NOT be NULL.")
         self.assertEqual(messages["Fail-002-M"], "Friendly name for Fail-002-M")
         self.assertEqual(root.get("assertions"), "2")
+
+    def test_write_validation_results_messages(self):
+        """ValidationResults rows carry details["message"], else the friendly name."""
+        rule = SimpleNamespace(function="Presence", reference="PublisherName")
+        result_set = SimpleNamespace(
+            by_rule_id={
+                "CAU-PublisherName-D-001-M": {
+                    "ok": False,
+                    "details": {"message": "PublisherName MUST be present."},
+                },
+                "CAU-PublisherName-D-002-M": {"ok": False, "details": {}},
+                "CAU-PublisherName-D-003-M": {
+                    "ok": False,
+                    "details": {"missing_columns": ["PublisherName"]},
+                },
+            },
+            rules={
+                "CAU-PublisherName-D-001-M": rule,
+                "CAU-PublisherName-D-002-M": rule,
+                "CAU-PublisherName-D-003-M": rule,
+            },
+        )
+
+        self.outputter.write(result_set)
+
+        root = ET.parse(self.output_file).getroot()
+        failures = {f.get("name"): f.get("message") for f in root.findall(".//failure")}
+        self.assertEqual(
+            failures["CAU-PublisherName-D-001-M"], "PublisherName MUST be present."
+        )
+        self.assertEqual(
+            failures["CAU-PublisherName-D-002-M"], "Presence check for PublisherName"
+        )
+        errors = root.findall(".//error")
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].get("message"), "Presence check for PublisherName")
+        self.assertEqual(root.get("assertions"), "3")
 
     def test_write_groups_by_test_suite(self):
         """Test that tests are grouped by test suite (rule prefix)."""
