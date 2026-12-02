@@ -55,6 +55,7 @@ from focus_validator.config_objects.focus_to_duckdb_converter import (
     CheckDistinctCountGenerator,
     CheckModelRuleGenerator,
     CompositeBaseRuleGenerator,
+    JSONCheckPathNumericFormatGenerator,
     
     # Utility functions
     _compact_json
@@ -1541,8 +1542,11 @@ class TestApplyConditionToTable(unittest.TestCase):
     def _generator(self, row_condition_sql):
         mock_rule = Mock(spec=ModelRule)
         mock_rule.rule_id = "JSON-COND-001"
-        gen = CheckValueGenerator(
-            rule=mock_rule, rule_id="JSON-COND-001", ColumnName="ChargeCategory", Value="Usage"
+        gen = JSONCheckPathNumericFormatGenerator(
+            rule=mock_rule,
+            rule_id="JSON-COND-001",
+            ColumnName="ContractApplied",
+            Path="$.Elements[*].ContractCommitmentAppliedQuantity",
         )
         gen.row_condition_sql = row_condition_sql
         return gen
@@ -1553,12 +1557,23 @@ class TestApplyConditionToTable(unittest.TestCase):
             "SELECT 1 FROM {table_name} UNION ALL SELECT 1 FROM {{table_name}}"
         )
         filtered = "(SELECT * FROM {table_name} WHERE ChargeCategory = 'Purchase')"
-        self.assertEqual(sql, f"SELECT 1 FROM {filtered} UNION ALL SELECT 1 FROM {filtered}")
+        self.assertEqual(
+            sql, f"SELECT 1 FROM {filtered} UNION ALL SELECT 1 FROM {filtered}"
+        )
 
     def test_no_condition_leaves_sql_unchanged(self):
         gen = self._generator(None)
         sql = "SELECT 1 FROM {table_name}"
         self.assertEqual(gen._apply_condition_to_table(sql), sql)
+
+    def test_json_generator_requirement_sql_is_filtered(self):
+        gen = self._generator("ChargeCategory = 'Purchase'")
+        sql = gen.generateSql().requirement_sql
+        self.assertIn(
+            "FROM (SELECT * FROM {table_name} WHERE ChargeCategory = 'Purchase')",
+            sql,
+        )
+        self.assertNotIn("{{table_name}}", sql)
 
 
 class TestFOCUSRuleScenarios(unittest.TestCase):
