@@ -1314,12 +1314,22 @@ class TestConditionCompilation(unittest.TestCase):
     """Test compiling rule Condition specs into row predicates."""
 
     def setUp(self):
-        self.converter = FocusToDuckDBSchemaConverter(focus_data=None, explain_mode=True)
+        self.converter = FocusToDuckDBSchemaConverter(
+            focus_data=None, explain_mode=True
+        )
         self.mock_rule = Mock(spec=ModelRule)
         self.mock_rule.rule_id = "CapacityReservationStatus-C-004-C"
         self.items = [
-            {"CheckFunction": "CheckNotValue", "ColumnName": "CapacityReservationId", "Value": None},
-            {"CheckFunction": "CheckValue", "ColumnName": "ChargeCategory", "Value": "Usage"},
+            {
+                "CheckFunction": "CheckNotValue",
+                "ColumnName": "CapacityReservationId",
+                "Value": None,
+            },
+            {
+                "CheckFunction": "CheckValue",
+                "ColumnName": "ChargeCategory",
+                "Value": "Usage",
+            },
         ]
 
     def _compile(self, spec):
@@ -1342,6 +1352,40 @@ class TestConditionCompilation(unittest.TestCase):
         expected = self._compile({"CheckFunction": "OR", "Items": self.items})
         self.assertIn(" OR ", expected)
         self.assertEqual(self._compile({"OR": self.items}), expected)
+
+    def test_bare_and_nested_inside_items(self):
+        expected = self._compile(
+            {
+                "CheckFunction": "OR",
+                "Items": [
+                    {"CheckFunction": "AND", "Items": self.items},
+                    self.items[1],
+                ],
+            }
+        )
+        self.assertIn("CapacityReservationId IS NOT NULL", expected)
+        self.assertEqual(
+            self._compile(
+                {"CheckFunction": "OR", "Items": [{"AND": self.items}, self.items[1]]}
+            ),
+            expected,
+        )
+        self.assertEqual(
+            self._compile({"OR": [{"AND": self.items}, self.items[1]]}), expected
+        )
+
+    def test_unrecognized_condition_shape_logs_warning(self):
+        logger = "focus_validator.config_objects.focus_to_duckdb_converter"
+        with self.assertLogs(logger, level="WARNING") as cm:
+            self.assertIsNone(self._compile({"NOT": self.items}))
+        self.assertIn("no CheckFunction or AND/OR key", cm.output[0])
+        self.assertIn(self.mock_rule.rule_id, cm.output[0])
+
+    def test_unknown_check_function_logs_warning(self):
+        logger = "focus_validator.config_objects.focus_to_duckdb_converter"
+        with self.assertLogs(logger, level="WARNING") as cm:
+            self.assertIsNone(self._compile({"CheckFunction": "CheckBogus"}))
+        self.assertIn("unknown CheckFunction 'CheckBogus'", cm.output[0])
 
 
 class TestAdvancedConditionalScenarios(unittest.TestCase):

@@ -6305,7 +6305,9 @@ class FocusToDuckDBSchemaConverter:
 
         fn = spec.get("CheckFunction")
         if not fn:
-            # Older models encode composite conditions as {"AND": [...]} or {"AND": {...}}
+            # Some model files (e.g. bundled model-1.2.0.1.json) write composites as
+            # {"AND": [...]} or {"AND": {...}} instead of the canonical
+            # {"CheckFunction": "AND", "Items": [...]}; accept both.
             for op in ("AND", "OR"):
                 if op in spec:
                     items = spec[op]
@@ -6316,6 +6318,12 @@ class FocusToDuckDBSchemaConverter:
                     fn = op
                     break
             else:
+                log.warning(
+                    "%s @ %s: ignoring Condition with no CheckFunction or AND/OR key: %r",
+                    rule_id,
+                    breadcrumb or "Condition",
+                    spec,
+                )
                 return None
 
         # Composites (reuse your composite names)
@@ -6349,6 +6357,12 @@ class FocusToDuckDBSchemaConverter:
         reg = self.CHECK_GENERATORS.get(fn)
         if not reg:
             # Unknown function name → no filter (or raise if you want strict)
+            log.warning(
+                "%s @ %s: ignoring Condition with unknown CheckFunction %r",
+                rule_id,
+                breadcrumb or "Condition",
+                fn,
+            )
             return None
 
         gen_cls = reg["generator"]
