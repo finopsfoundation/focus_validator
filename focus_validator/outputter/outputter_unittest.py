@@ -255,7 +255,7 @@ class UnittestOutputter:
                     testsuite="Base",
                     name=testcase["check_name"],
                     result=testcase["status"].value,
-                    message=testcase["error"],
+                    message=testcase["error"] or testcase["friendly_name"],
                     check_type_name=testcase["rule_ref"]["check_type_friendly_name"],
                 )
 
