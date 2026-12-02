@@ -369,6 +369,27 @@ class TestCSVDataLoaderResilientLoading(unittest.TestCase):
         self.assertEqual(result['ConsumedQuantity'][0], 24.0)
         self.assertEqual(result['BilledCost'].dtype, pl.String)
 
+    def test_string_columns_keep_leading_zeros_on_fallback_paths(self):
+        """String columns stay strings when loading falls back past the typed read."""
+        self.temp_csv = tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False)
+        self.temp_csv.write("SubAccountId,PricingQuantity\n")
+        # Integers past the inference window, then a float: the typed read and the
+        # coercion read both fail, so the last-resort read loads the file
+        self.temp_csv.write("022222222222,1\n" * 10001)
+        self.temp_csv.write("022222222222,1.5\n")
+        self.temp_csv.close()
+
+        column_types = {'SubAccountId': 'string', 'PricingQuantity': 'float64'}
+        loader = CSVDataLoader(self.temp_csv.name, column_types=column_types)
+
+        result = loader.load()
+        self.assertEqual(result['SubAccountId'].dtype, pl.String)
+        self.assertEqual(result['SubAccountId'][0], '022222222222')
+
+        coerced = loader._load_and_convert_with_coercion(self.temp_csv.name, {'SubAccountId': 'string'}, [])
+        self.assertEqual(coerced['SubAccountId'].dtype, pl.String)
+        self.assertEqual(coerced['SubAccountId'][0], '022222222222')
+
     def test_resilient_loading_with_invalid_datetime_data(self):
         """Test resilient loading when datetime columns contain invalid data - columns should be dropped."""
         # Create CSV with invalid datetime data
