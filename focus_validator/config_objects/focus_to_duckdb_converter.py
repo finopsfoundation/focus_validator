@@ -6792,13 +6792,63 @@ class FocusToDuckDBSchemaConverter:
             results_by_idx, non_applicable_rule_ids
         )
 
+    def _object_columns(self) -> Dict[str, str]:
+        """Column that holds each Object entity, e.g. "ContractAppliedObject" ->
+        "ContractApplied". Read from the Column rules that point at an Object
+        rule with CheckModelRule."""
+        plan = getattr(self, "plan", None)
+        cached = getattr(self, "_object_columns_cache", None)
+        if cached is not None and cached[0] is plan:
+            return cached[1]
+
+        rules_by_id: Dict[str, Any] = {}
+        for node in getattr(plan, "nodes", None) or ():
+            rule = getattr(node, "rule", None)
+            node_rule_id = getattr(rule, "rule_id", None)
+            if node_rule_id:
+                rules_by_id[node_rule_id] = rule
+
+        def model_rule_ids(spec: Any) -> List[str]:
+            if isinstance(spec, dict):
+                found: List[str] = []
+                target_id = spec.get("ModelRuleId")
+                if spec.get("CheckFunction") == "CheckModelRule" and target_id:
+                    found.append(str(target_id))
+                for value in spec.values():
+                    found.extend(model_rule_ids(value))
+                return found
+            if isinstance(spec, list):
+                return [rid for item in spec for rid in model_rule_ids(item)]
+            return []
+
+        object_columns: Dict[str, str] = {}
+        for rule in rules_by_id.values():
+            column = getattr(rule, "reference", None)
+            if getattr(rule, "entity_type", None) != "Column" or not column:
+                continue
+            criteria = getattr(rule, "validation_criteria", None)
+            for target_id in model_rule_ids(getattr(criteria, "requirement", None)):
+                target = rules_by_id.get(target_id)
+                target_object = getattr(target, "reference", None)
+                if getattr(target, "entity_type", None) == "Object" and target_object:
+                    object_columns.setdefault(target_object, column)
+
+        self._object_columns_cache = (plan, object_columns)
+        return object_columns
+
     def _rule_column(self, rule: Any, rule_id: str) -> str:
         """Column a rule belongs to: Reference for Column rules (IDs such as
-        "CAU-BilledCost-C-001-M"), else the ID prefix ("BilledCost-C-001-M")."""
-        if getattr(rule, "entity_type", None) == "Column":
-            reference = getattr(rule, "reference", None)
-            if reference:
-                return reference
+        "CAU-BilledCost-C-001-M"), the column that holds the object for Object
+        rules ("CAU-ContractAppliedObject-O-067-M" -> "ContractApplied"), else
+        the ID prefix ("BilledCost-C-001-M")."""
+        entity_type = getattr(rule, "entity_type", None)
+        reference = getattr(rule, "reference", None)
+        if entity_type == "Column" and reference:
+            return reference
+        if entity_type == "Object" and reference:
+            column = self._object_columns().get(reference)
+            if column:
+                return column
         return rule_id.split("-")[0]
 
     def _apply_non_applicable_skips(
