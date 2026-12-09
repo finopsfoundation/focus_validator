@@ -195,6 +195,49 @@ class TestJSONPathStructColumns(unittest.TestCase):
         self.assertEqual(self._violations(FormatJSONFormatGenerator, "text_t"), 0)
         self.assertEqual(self._violations(FormatJSONFormatGenerator, "struct_t"), 0)
 
+    def test_row_condition_filters_struct_rows(self):
+        # Rule conditions (_apply_condition_to_table) keep the STRUCT type
+        conn = duckdb.connect()
+        conn.execute(
+            "CREATE TABLE t AS SELECT * FROM (VALUES "
+            "('Purchase', {'Unit': 'bad unit!!'}), "
+            "('Usage', {'Unit': 'bad unit!!'})) v(ChargeCategory, Tags)"
+        )
+        for condition, violations in (
+            (None, 2),
+            ("ChargeCategory = 'Purchase'", 1),
+            ("ChargeCategory = 'Tax'", 0),
+        ):
+            with self.subTest(condition=condition):
+                generator = JSONCheckPathUnitFormatGenerator(
+                    rule=Mock(spec=ModelRule),
+                    rule_id="Tags-X",
+                    ColumnName="Tags",
+                    Path="$.Unit",
+                )
+                generator.row_condition_sql = condition
+                sql = generator.generateSql().get_requirement_sql()
+                sql = sql.replace("{{table_name}}", "t").replace("{table_name}", "t")
+                self.assertEqual(conn.execute(sql).fetchone()[0], violations)
+
+    def test_non_text_scalar_columns_are_not_json(self):
+        # DATE, BLOB and INTEGER values do not become JSON documents
+        conn = duckdb.connect()
+        for name, value in (
+            ("date_t", "DATE '2024-01-01'"),
+            ("blob_t", "'{\"Missing\": 1}'::BLOB"),
+            ("int_t", "5"),
+        ):
+            conn.execute(f"CREATE TABLE {name} AS SELECT {value} AS Tags")
+            with self.subTest(table=name):
+                sql = self._sql(JSONCheckPathKeyExistsGenerator, Path="$.Missing")
+                requirement = sql.get_requirement_sql().replace("{table_name}", name)
+                self.assertEqual(conn.execute(requirement).fetchone()[0], 0)
+                rows = conn.execute(
+                    f"SELECT COUNT(*) FROM {name} WHERE {sql.get_predicate_sql()}"
+                ).fetchone()[0]
+                self.assertEqual(rows, 0)
+
     def test_duckdb_map_column_is_read(self):
         # A native DuckDB MAP; polars loads a Parquet map as a list of structs
         conn = duckdb.connect()
