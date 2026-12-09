@@ -2353,7 +2353,9 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
         # If not, it returns a single value, so we check the type directly
         is_array_path = "[*]" in path
 
-        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
+        )
 
         if is_array_path:
             # Array path: json_extract returns an ARRAY of values
@@ -2363,7 +2365,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND (
                         {extracted_value} IS NULL
                         OR json_array_length({extracted_value}) = 0
@@ -2382,7 +2384,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2399,7 +2401,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND (
                         {extracted_value} IS NULL
                         OR {type_check_expr(extracted_value)} != '{expected_type_normalized}'
@@ -2413,7 +2415,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {type_check_expr(extracted_value)} = '{expected_type_normalized}'
             """
@@ -2464,7 +2466,9 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
+        )
 
         # Function to check if a value is a valid KeyValueFormat object
         # Requirements:
@@ -2490,7 +2494,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND EXISTS (
@@ -2507,7 +2511,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2524,7 +2528,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND NOT {keyvalue_check(extracted_value)}
             )
@@ -2536,7 +2540,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {keyvalue_check(extracted_value)}
             """
@@ -2600,7 +2604,9 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
+        )
 
         # Function to check if all keys (except ignored ones) start with prefix
         # Returns a check expression that's true if all non-ignored keys start with prefix
@@ -2624,7 +2630,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND EXISTS (
@@ -2641,7 +2647,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2658,7 +2664,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND NOT {keys_check(extracted_value)}
             )
@@ -2670,7 +2676,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {keys_check(extracted_value)}
             """
@@ -2730,9 +2736,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
         # Detect if parent path contains array wildcard [*]
         is_array_path = "[*]" in parent_path
 
-        extracted_value = (
-            f"json_extract(TRY_CAST({col} AS JSON), '{parent_path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{parent_path_escaped}')"
 
         if is_array_path:
             # Array path: check each element has the key
@@ -2743,7 +2747,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND (
@@ -2768,7 +2772,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2790,7 +2794,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_type({extracted_value}) IN ('OBJECT', 'JSON')
                     AND '{key_name_escaped}' NOT IN (SELECT unnest(json_keys({extracted_value})))
@@ -2803,7 +2807,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_type({extracted_value}) IN ('OBJECT', 'JSON')
                 AND '{key_name_escaped}' IN (SELECT unnest(json_keys({extracted_value})))
@@ -2864,7 +2868,9 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
+        )
 
         if is_array_path:
             # Array path: check if ALL elements equal the value
@@ -2876,7 +2882,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -2893,7 +2899,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -2909,7 +2915,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -2926,7 +2932,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -2944,7 +2950,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT != 'null'
                 )
@@ -2956,7 +2962,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT = 'null')
                 """
             else:
@@ -2965,7 +2971,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != {value_json})
                 )
                 SELECT
@@ -2976,7 +2982,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT = {value_json}
                 """
@@ -3029,7 +3035,9 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
             value_json = f"'\"{value_escaped}\"'"
 
         # Extract the value at the path
-        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
+        )
 
         if is_array_path:
             # Array path: check if ANY element equals the value (violation)
@@ -3040,7 +3048,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -3057,7 +3065,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -3073,7 +3081,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -3090,7 +3098,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -3109,7 +3117,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT = 'null'
                 )
@@ -3121,7 +3129,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != 'null')
                 """
             else:
@@ -3130,7 +3138,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT = {value_json}
                 )
@@ -3142,7 +3150,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != {value_json})
                 """
 
@@ -3189,10 +3197,10 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
         is_array_path_b = "[*]" in path_b if path_b else False
 
         # Extract values
-        extracted_a = f"json_extract(TRY_CAST({col_a} AS JSON), '{path_a_escaped}')"
+        extracted_a = f"json_extract(TRY_CAST({_json_text_sql(col_a)} AS JSON), '{path_a_escaped}')"
 
         if path_b:
-            extracted_b = f"json_extract(TRY_CAST({col_b} AS JSON), '{path_b_escaped}')"
+            extracted_b = f"json_extract(TRY_CAST({_json_text_sql(col_b)} AS JSON), '{path_b_escaped}')"
         else:
             # Compare to column value directly
             extracted_b = col_b
@@ -3207,8 +3215,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 FROM {{table_name}}
                 WHERE {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND (
@@ -3233,8 +3241,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
             predicate_sql = f"""
                 {col_a} IS NOT NULL
                 AND {col_b} IS NOT NULL
-                AND json_valid({col_a}::TEXT)
-                AND json_valid({col_b}::TEXT)
+                AND json_valid({_json_text_sql(col_a)})
+                AND json_valid({_json_text_sql(col_b)})
                 AND {extracted_a} IS NOT NULL
                 AND {extracted_b} IS NOT NULL
                 AND json_array_length({extracted_a}) = json_array_length({extracted_b})
@@ -3259,8 +3267,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
-                        AND json_valid({col_b}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
+                        AND json_valid({_json_text_sql(col_b)})
                         AND {extracted_a} IS NOT NULL
                         AND {extracted_b} IS NOT NULL
                         AND json_array_length({extracted_a}) > 0
@@ -3281,8 +3289,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND json_array_length({extracted_a}) > 0
@@ -3303,7 +3311,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
                         AND {extracted_a} IS NOT NULL
                         AND json_array_length({extracted_a}) > 0
                         AND EXISTS (
@@ -3323,7 +3331,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
                     AND {extracted_a} IS NOT NULL
                     AND json_array_length({extracted_a}) > 0
                     AND NOT EXISTS (
@@ -3343,8 +3351,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 FROM {{table_name}}
                 WHERE {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND json_array_length({extracted_b}) > 0
@@ -3365,8 +3373,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
             predicate_sql = f"""
                 {col_a} IS NOT NULL
                 AND {col_b} IS NOT NULL
-                AND json_valid({col_a}::TEXT)
-                AND json_valid({col_b}::TEXT)
+                AND json_valid({_json_text_sql(col_a)})
+                AND json_valid({_json_text_sql(col_b)})
                 AND {extracted_a} IS NOT NULL
                 AND {extracted_b} IS NOT NULL
                 AND json_array_length({extracted_b}) > 0
@@ -3389,8 +3397,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
-                        AND json_valid({col_b}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
+                        AND json_valid({_json_text_sql(col_b)})
                         AND ({extracted_a} IS NOT NULL OR {extracted_b} IS NOT NULL)
                         AND (
                             ({extracted_a} IS NULL AND {extracted_b} IS NOT NULL)
@@ -3407,8 +3415,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND (
                         ({extracted_a} IS NULL AND {extracted_b} IS NULL)
                         OR ({extracted_a} IS NOT NULL AND {extracted_b} IS NOT NULL
@@ -3424,7 +3432,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
                         AND {extracted_a} IS NOT NULL
                         AND {extracted_a}::TEXT != ('"' || {col_b}::TEXT || '"')
                 )
@@ -3437,7 +3445,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_a}::TEXT = ('"' || {col_b}::TEXT || '"')
                 """
@@ -3492,10 +3500,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -3510,10 +3518,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must be valid numeric format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -3528,10 +3536,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT (TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT (TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3542,10 +3550,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must be valid numeric format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR (TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR (TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
             """
 
         return SQLQuery(
@@ -3677,10 +3685,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -3695,10 +3703,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must match unit format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -3713,10 +3721,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT regexp_matches(TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"'), '{combined_pattern}')
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT regexp_matches(TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"'), '{combined_pattern}')
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3727,10 +3735,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must match unit format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR regexp_matches(TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"'), '{combined_pattern}')
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR regexp_matches(TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"'), '{combined_pattern}')
             """
 
         return SQLQuery(
@@ -3792,7 +3800,7 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
                     SELECT COUNT(DISTINCT child_value)
                     FROM (
                         SELECT json_extract(parent_elem::TEXT, '{full_child_path}') AS child_value
-                        FROM unnest(json_extract({col}::TEXT, '{parent_path}')) AS t(parent_elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{parent_path}')) AS t(parent_elem)
                         WHERE parent_elem IS NOT NULL
                           AND parent_elem::TEXT != 'null'
                           AND json_extract(parent_elem::TEXT, '{full_child_path}') IS NOT NULL
@@ -3801,8 +3809,8 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
                 ) AS distinct_count
             FROM {{{{table_name}}}}
             WHERE {col} IS NOT NULL
-              AND json_valid({col}::TEXT)
-              AND json_array_length(json_extract({col}::TEXT, '{parent_path}')) > 0
+              AND json_valid({_json_text_sql(col)})
+              AND json_array_length(json_extract({_json_text_sql(col)}, '{parent_path}')) > 0
         ),
         violations AS (
             SELECT {col}
@@ -3818,12 +3826,12 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
         # Predicate: distinct count must equal expected count
         predicate_sql = f"""
         {col} IS NULL
-        OR NOT json_valid({col}::TEXT)
+        OR NOT json_valid({_json_text_sql(col)})
         OR (
             SELECT COUNT(DISTINCT child_value)
             FROM (
                 SELECT json_extract(parent_elem::TEXT, '{full_child_path}') AS child_value
-                FROM unnest(json_extract({col}::TEXT, '{parent_path}')) AS t(parent_elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{parent_path}')) AS t(parent_elem)
                 WHERE parent_elem IS NOT NULL
                   AND parent_elem::TEXT != 'null'
                   AND json_extract(parent_elem::TEXT, '{full_child_path}') IS NOT NULL
@@ -3875,7 +3883,7 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND NOT json_valid({col}::TEXT)
+                  AND NOT json_valid({_json_text_sql(col)})
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3885,7 +3893,7 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
             {col} IS NULL
-            OR json_valid({col}::TEXT)
+            OR json_valid({_json_text_sql(col)})
             """
 
             return SQLQuery(
@@ -3912,10 +3920,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT json_valid(elem::TEXT)
@@ -3930,10 +3938,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must be valid JSON
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT json_valid(elem::TEXT)
@@ -3948,10 +3956,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT json_valid(json_extract({col}::TEXT, '{path}')::TEXT)
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT json_valid(json_extract({_json_text_sql(col)}, '{path}')::TEXT)
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3962,10 +3970,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must be valid JSON
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR json_valid(json_extract({col}::TEXT, '{path}')::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR json_valid(json_extract({_json_text_sql(col)}, '{path}')::TEXT)
             """
 
         return SQLQuery(
@@ -4019,11 +4027,11 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
                             AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                     )
@@ -4036,25 +4044,25 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
                         AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                 )
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
                     AND json_type({extracted_value}) <> 'VARCHAR'
@@ -4067,7 +4075,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
                 AND json_type({extracted_value}) = 'VARCHAR'
@@ -4210,11 +4218,11 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
                             AND elem::TEXT != 'null'
                             AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -4228,11 +4236,11 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -4240,14 +4248,14 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
                     AND NOT regexp_matches(TRIM({extracted_value}::TEXT, '"'), '{combined_pattern}')
@@ -4260,7 +4268,7 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
                 AND regexp_matches(TRIM({extracted_value}::TEXT, '"'), '{combined_pattern}')
@@ -4323,11 +4331,11 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
                             AND elem::TEXT != 'null'
                             AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -4341,11 +4349,11 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -4353,14 +4361,14 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
                     AND NOT (TRIM({extracted_value}::TEXT, '"') ~ '{numeric_pattern}')
@@ -4373,7 +4381,7 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
                 AND (TRIM({extracted_value}::TEXT, '"') ~ '{numeric_pattern}')
