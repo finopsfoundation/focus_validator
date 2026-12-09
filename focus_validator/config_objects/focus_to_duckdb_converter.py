@@ -41,9 +41,9 @@ class DependencyRef(NamedTuple):
 
 
 def _json_text_sql(col: str) -> str:
-    """SQL rendering a column as JSON text for json_valid.
+    """SQL rendering a column as JSON text for json_valid and json_extract.
 
-    STRUCT/MAP columns (e.g. Parquet maps) cast to VARCHAR as non-JSON struct
+    STRUCT and MAP columns, and lists of them, cast to VARCHAR as non-JSON
     literals, so render them with to_json(). Other types keep their VARCHAR
     text, so DATE or BLOB values are not accepted as JSON strings.
     """
@@ -2353,9 +2353,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
         # If not, it returns a single value, so we check the type directly
         is_array_path = "[*]" in path
 
-        extracted_value = (
-            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
 
         if is_array_path:
             # Array path: json_extract returns an ARRAY of values
@@ -2466,9 +2464,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = (
-            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
 
         # Function to check if a value is a valid KeyValueFormat object
         # Requirements:
@@ -2604,9 +2600,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = (
-            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
 
         # Function to check if all keys (except ignored ones) start with prefix
         # Returns a check expression that's true if all non-ignored keys start with prefix
@@ -2736,7 +2730,9 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
         # Detect if parent path contains array wildcard [*]
         is_array_path = "[*]" in parent_path
 
-        extracted_value = f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{parent_path_escaped}')"
+        extracted_value = (
+            f"json_extract(TRY_CAST({col} AS JSON), '{parent_path_escaped}')"
+        )
 
         if is_array_path:
             # Array path: check each element has the key
@@ -2868,9 +2864,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
         # Detect if path contains array wildcard [*]
         is_array_path = "[*]" in path
 
-        extracted_value = (
-            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
 
         if is_array_path:
             # Array path: check if ALL elements equal the value
@@ -3035,9 +3029,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
             value_json = f"'\"{value_escaped}\"'"
 
         # Extract the value at the path
-        extracted_value = (
-            f"json_extract(TRY_CAST({_json_text_sql(col)} AS JSON), '{path_escaped}')"
-        )
+        extracted_value = f"json_extract(TRY_CAST({col} AS JSON), '{path_escaped}')"
 
         if is_array_path:
             # Array path: check if ANY element equals the value (violation)
@@ -3197,10 +3189,10 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
         is_array_path_b = "[*]" in path_b if path_b else False
 
         # Extract values
-        extracted_a = f"json_extract(TRY_CAST({_json_text_sql(col_a)} AS JSON), '{path_a_escaped}')"
+        extracted_a = f"json_extract(TRY_CAST({col_a} AS JSON), '{path_a_escaped}')"
 
         if path_b:
-            extracted_b = f"json_extract(TRY_CAST({_json_text_sql(col_b)} AS JSON), '{path_b_escaped}')"
+            extracted_b = f"json_extract(TRY_CAST({col_b} AS JSON), '{path_b_escaped}')"
         else:
             # Compare to column value directly
             extracted_b = col_b
