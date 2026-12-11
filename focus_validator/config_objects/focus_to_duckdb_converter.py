@@ -2597,10 +2597,13 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
         # f-string expressions (PEP 701) but 3.11 does not, so the inner
         # replacement is hoisted to a plain statement below.
         if ignore_keys and len(ignore_keys) > 0:
-            def _sql_quote_key(k: str) -> str:
-                return "'" + k.replace("\"", "\"\"") + "'"
 
-            ignore_keys_sql = "[" + ", ".join(_sql_quote_key(k) for k in ignore_keys) + "]"
+            def _sql_quote_key(k: str) -> str:
+                return "'" + k.replace('"', '""') + "'"
+
+            ignore_keys_sql = (
+                "[" + ", ".join(_sql_quote_key(k) for k in ignore_keys) + "]"
+            )
         else:
             ignore_keys_sql = "[]"
 
