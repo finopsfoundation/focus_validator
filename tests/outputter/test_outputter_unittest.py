@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 import tempfile
 import os
+from types import SimpleNamespace
 
 from focus_validator.outputter.outputter_unittest import UnittestOutputter, UnittestFormatter
 from focus_validator.config_objects.rule import ChecklistObject, ChecklistObjectStatus, ModelRule, InvalidRule
@@ -39,7 +40,7 @@ class TestUnittestFormatter(unittest.TestCase):
         self.assertEqual(formatter.failures, "1")
         self.assertEqual(formatter.errors, "0")
         self.assertEqual(formatter.skipped, "2")
-        self.assertEqual(formatter.assertions, "None")  # str(None) = 'None', and 'None' is truthy so doesn't trigger fallback
+        self.assertEqual(formatter.assertions, "5")  # defaults to the test count
         self.assertIsNotNone(formatter.timestamp)
         self.assertEqual(formatter.time, "0")
 
@@ -294,6 +295,64 @@ class TestUnittestOutputter(unittest.TestCase):
         self.assertEqual(len(root.findall(".//error")), 1)
         self.assertEqual(len(root.findall(".//skipped")), 1)
 
+    def test_write_failure_message_uses_error(self):
+        """Failures carry the violation message, falling back to the friendly name."""
+        with_error = self.create_mock_checklist_object(
+            "Fail-001-M", "failed", error="BilledCost MUST NOT be NULL."
+        )
+        without_error = self.create_mock_checklist_object("Fail-002-M", "failed")
+
+        mock_result_set = Mock()
+        mock_result_set.checklist = {
+            "Fail-001-M": with_error,
+            "Fail-002-M": without_error,
+        }
+
+        self.outputter.write(mock_result_set)
+
+        root = ET.parse(self.output_file).getroot()
+        messages = {f.get("name"): f.get("message") for f in root.findall(".//failure")}
+        self.assertEqual(messages["Fail-001-M"], "BilledCost MUST NOT be NULL.")
+        self.assertEqual(messages["Fail-002-M"], "Friendly name for Fail-002-M")
+        self.assertEqual(root.get("assertions"), "2")
+
+    def test_write_validation_results_messages(self):
+        """ValidationResults rows carry details["message"], else the friendly name."""
+        rule = SimpleNamespace(function="Presence", reference="PublisherName")
+        result_set = SimpleNamespace(
+            by_rule_id={
+                "CAU-PublisherName-D-001-M": {
+                    "ok": False,
+                    "details": {"message": "PublisherName MUST be present."},
+                },
+                "CAU-PublisherName-D-002-M": {"ok": False, "details": {}},
+                "CAU-PublisherName-D-003-M": {
+                    "ok": False,
+                    "details": {"missing_columns": ["PublisherName"]},
+                },
+            },
+            rules={
+                "CAU-PublisherName-D-001-M": rule,
+                "CAU-PublisherName-D-002-M": rule,
+                "CAU-PublisherName-D-003-M": rule,
+            },
+        )
+
+        self.outputter.write(result_set)
+
+        root = ET.parse(self.output_file).getroot()
+        failures = {f.get("name"): f.get("message") for f in root.findall(".//failure")}
+        self.assertEqual(
+            failures["CAU-PublisherName-D-001-M"], "PublisherName MUST be present."
+        )
+        self.assertEqual(
+            failures["CAU-PublisherName-D-002-M"], "Presence check for PublisherName"
+        )
+        errors = root.findall(".//error")
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].get("message"), "Presence check for PublisherName")
+        self.assertEqual(root.get("assertions"), "3")
+
     def test_write_groups_by_test_suite(self):
         """Test that tests are grouped by test suite (rule prefix)."""
         obj1 = self.create_mock_checklist_object("GroupA-001-M", "passed", "ColumnA")
@@ -320,6 +379,45 @@ class TestUnittestOutputter(unittest.TestCase):
         # Check that GroupA and GroupB suites exist
         self.assertTrue(any("GroupA" in name for name in suite_names))
         self.assertTrue(any("GroupB" in name for name in suite_names))
+
+        # GroupA-001 and GroupA-002 share one suite
+        self.assertEqual(suite_names, {"GroupA-ColumnA", "GroupB-ColumnB"})
+        group_a = next(ts for ts in testsuites if ts.get("name") == "GroupA-ColumnA")
+        self.assertEqual(len(group_a.findall("testcase")), 2)
+
+    def test_write_groups_rule_ids_by_entity(self):
+        """Test that model rule IDs are grouped by their entity part."""
+        rule_ids = [
+            ("CAU-BilledCost-C-001-M", "BilledCost"),
+            ("CAU-BilledCost-C-002-C", "BilledCost"),
+            ("CAU-BillingPeriodEnd-C-001-M", "BillingPeriodEnd"),
+            ("BilledCost-C-001-M", "BilledCost"),
+            ("BilledCost-C-002-M", "BilledCost"),
+            ("CAU-ListUnitPrice-001-M", "ListUnitPrice"),
+        ]
+
+        mock_result_set = Mock()
+        mock_result_set.checklist = {
+            rule_id: self.create_mock_checklist_object(rule_id, "passed", column)
+            for rule_id, column in rule_ids
+        }
+
+        self.outputter.write(mock_result_set)
+
+        tree = ET.parse(self.output_file)
+        suites = {
+            ts.get("name"): len(ts.findall("testcase"))
+            for ts in tree.getroot().findall("testsuite")
+        }
+        self.assertEqual(
+            suites,
+            {
+                "CAU-BilledCost-BilledCost": 2,
+                "CAU-BillingPeriodEnd-BillingPeriodEnd": 1,
+                "BilledCost-BilledCost": 2,
+                "CAU-ListUnitPrice-ListUnitPrice": 1,
+            },
+        )
 
     def test_write_handles_errored_cases_in_base_suite(self):
         """Test that errored cases are handled in Base suite."""
@@ -350,6 +448,7 @@ class TestUnittestOutputter(unittest.TestCase):
         error_elements = base_suite.findall(".//error")
         self.assertEqual(len(error_elements), 1)
         self.assertEqual(error_elements[0].get("message"), "Critical error")
+        self.assertEqual(error_testcases[0].get("name"), "Error-001-M :: TestCheckType")
 
     def test_xml_declaration_and_encoding(self):
         """Test that XML file has proper declaration and UTF-8 encoding."""

@@ -55,6 +55,7 @@ from focus_validator.config_objects.focus_to_duckdb_converter import (
     CheckDistinctCountGenerator,
     CheckModelRuleGenerator,
     CompositeBaseRuleGenerator,
+    JSONCheckPathNumericFormatGenerator,
     
     # Utility functions
     _compact_json
@@ -253,7 +254,8 @@ class TestTypeJSONGenerator(unittest.TestCase):
 
         self.assertIn("WITH invalid AS", sql)
         self.assertIn("Tags IS NOT NULL", sql)
-        self.assertIn("NOT json_valid(CAST(Tags AS VARCHAR))", sql)
+        self.assertIn("NOT json_valid(CASE WHEN", sql)
+        self.assertIn("ELSE CAST(Tags AS VARCHAR) END)", sql)
         self.assertIn("Tags MUST be of type JSON", sql)
 
     def test_type_json_check_type(self):
@@ -485,8 +487,8 @@ class TestFormatGenerators(unittest.TestCase):
         self.assertIsInstance(sql_result, SQLQuery)
         self.assertIn("WITH invalid AS", sql_result.get_requirement_sql())
         self.assertIn("Tags IS NOT NULL", sql_result.get_requirement_sql())
-        self.assertIn("json_valid(CAST(Tags AS VARCHAR))", sql_result.get_requirement_sql())
-        self.assertIn("json_valid(CAST(Tags AS VARCHAR))", sql_result.get_predicate_sql())
+        self.assertIn("NOT json_valid(CASE WHEN", sql_result.get_requirement_sql())
+        self.assertIn("AND json_valid(CASE WHEN", sql_result.get_predicate_sql())
 
     def test_format_json_generator_applies_row_condition_to_predicate(self):
         """Test FormatJSON predicate SQL includes row-level conditions."""
@@ -1310,6 +1312,84 @@ class TestConditionalRules(unittest.TestCase):
         self.assertEqual(condition["ColumnBName"], "InvoiceIssuerName")
 
 
+class TestConditionCompilation(unittest.TestCase):
+    """Test compiling rule Condition specs into row predicates."""
+
+    def setUp(self):
+        self.converter = FocusToDuckDBSchemaConverter(
+            focus_data=None, explain_mode=True
+        )
+        self.mock_rule = Mock(spec=ModelRule)
+        self.mock_rule.rule_id = "CapacityReservationStatus-C-004-C"
+        self.items = [
+            {
+                "CheckFunction": "CheckNotValue",
+                "ColumnName": "CapacityReservationId",
+                "Value": None,
+            },
+            {
+                "CheckFunction": "CheckValue",
+                "ColumnName": "ChargeCategory",
+                "Value": "Usage",
+            },
+        ]
+
+    def _compile(self, spec):
+        return self.converter._compile_condition_with_generators(
+            spec, rule=self.mock_rule, rule_id=self.mock_rule.rule_id
+        )
+
+    def test_bare_and_list_matches_check_function_form(self):
+        expected = self._compile({"CheckFunction": "AND", "Items": self.items})
+        self.assertIsNotNone(expected)
+        self.assertIn("CapacityReservationId IS NOT NULL", expected)
+        self.assertEqual(self._compile({"AND": self.items}), expected)
+
+    def test_bare_and_single_item(self):
+        expected = self._compile(self.items[0])
+        self.assertIsNotNone(expected)
+        self.assertEqual(self._compile({"AND": self.items[0]}), f"({expected})")
+
+    def test_bare_or_list_matches_check_function_form(self):
+        expected = self._compile({"CheckFunction": "OR", "Items": self.items})
+        self.assertIn(" OR ", expected)
+        self.assertEqual(self._compile({"OR": self.items}), expected)
+
+    def test_bare_and_nested_inside_items(self):
+        expected = self._compile(
+            {
+                "CheckFunction": "OR",
+                "Items": [
+                    {"CheckFunction": "AND", "Items": self.items},
+                    self.items[1],
+                ],
+            }
+        )
+        self.assertIn("CapacityReservationId IS NOT NULL", expected)
+        self.assertEqual(
+            self._compile(
+                {"CheckFunction": "OR", "Items": [{"AND": self.items}, self.items[1]]}
+            ),
+            expected,
+        )
+        self.assertEqual(
+            self._compile({"OR": [{"AND": self.items}, self.items[1]]}), expected
+        )
+
+    def test_unrecognized_condition_shape_logs_warning(self):
+        logger = "focus_validator.config_objects.focus_to_duckdb_converter"
+        with self.assertLogs(logger, level="WARNING") as cm:
+            self.assertIsNone(self._compile({"NOT": self.items}))
+        self.assertIn("no CheckFunction or AND/OR key", cm.output[0])
+        self.assertIn(self.mock_rule.rule_id, cm.output[0])
+
+    def test_unknown_check_function_logs_warning(self):
+        logger = "focus_validator.config_objects.focus_to_duckdb_converter"
+        with self.assertLogs(logger, level="WARNING") as cm:
+            self.assertIsNone(self._compile({"CheckFunction": "CheckBogus"}))
+        self.assertIn("unknown CheckFunction 'CheckBogus'", cm.output[0])
+
+
 class TestAdvancedConditionalScenarios(unittest.TestCase):
     """Test advanced conditional rule scenarios and combinations."""
     
@@ -1455,6 +1535,46 @@ class TestErrorHandling(unittest.TestCase):
         
         # Should handle column names with spaces
         self.assertIn("Column With Spaces", sql)
+
+
+class TestApplyConditionToTable(unittest.TestCase):
+    """Test restricting requirement SQL to rows matching the row condition."""
+
+    def _generator(self, row_condition_sql):
+        mock_rule = Mock(spec=ModelRule)
+        mock_rule.rule_id = "JSON-COND-001"
+        gen = JSONCheckPathNumericFormatGenerator(
+            rule=mock_rule,
+            rule_id="JSON-COND-001",
+            ColumnName="ContractApplied",
+            Path="$.Elements[*].ContractCommitmentAppliedQuantity",
+        )
+        gen.row_condition_sql = row_condition_sql
+        return gen
+
+    def test_both_template_forms_are_filtered(self):
+        gen = self._generator("ChargeCategory = 'Purchase'")
+        sql = gen._apply_condition_to_table(
+            "SELECT 1 FROM {table_name} UNION ALL SELECT 1 FROM {{table_name}}"
+        )
+        filtered = "(SELECT * FROM {table_name} WHERE ChargeCategory = 'Purchase')"
+        self.assertEqual(
+            sql, f"SELECT 1 FROM {filtered} UNION ALL SELECT 1 FROM {filtered}"
+        )
+
+    def test_no_condition_leaves_sql_unchanged(self):
+        gen = self._generator(None)
+        sql = "SELECT 1 FROM {table_name}"
+        self.assertEqual(gen._apply_condition_to_table(sql), sql)
+
+    def test_json_generator_requirement_sql_is_filtered(self):
+        gen = self._generator("ChargeCategory = 'Purchase'")
+        sql = gen.generateSql().requirement_sql
+        self.assertIn(
+            "FROM (SELECT * FROM {table_name} WHERE ChargeCategory = 'Purchase')",
+            sql,
+        )
+        self.assertNotIn("{{table_name}}", sql)
 
 
 class TestFOCUSRuleScenarios(unittest.TestCase):

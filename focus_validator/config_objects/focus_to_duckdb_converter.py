@@ -40,6 +40,19 @@ class DependencyRef(NamedTuple):
     referenced_rule_id: str
 
 
+def _json_text_sql(col: str) -> str:
+    """SQL rendering a column as JSON text for json_valid and json_extract.
+
+    STRUCT and MAP columns, and lists of them, cast to VARCHAR as non-JSON
+    literals, so render them with to_json(). Other types keep their VARCHAR
+    text, so DATE or BLOB values are not accepted as JSON strings.
+    """
+    return (
+        f"CASE WHEN regexp_matches(typeof({col}), '^(STRUCT|MAP)\\(') "
+        f"THEN CAST(to_json({col}) AS VARCHAR) ELSE CAST({col} AS VARCHAR) END"
+    )
+
+
 def _compact_json(data: dict, max_len: int = 600) -> str:
     s = json.dumps(data, indent=2, ensure_ascii=False)
     if len(s) <= max_len:
@@ -212,6 +225,9 @@ class DuckDBColumnCheck:
             None  # For upstream dependency failures
         )
         self.sample_sql: Optional[str] = None  # For --show-violations feature
+        self.violation_sql: Optional[str] = (
+            None  # Row-level predicate for OR composites
+        )
 
         # Attributes for dependency tracking and rule composition
         self._dependencies: Optional[List[DependencyRef]] = None
@@ -234,6 +250,7 @@ class DuckDBCheckGenerator(ABC):
         self.nestedChecks: List[Any] = []
         self.nestedCheckHandler: Optional[Callable] = None
         self.row_condition_sql: Optional[str] = None
+        self.violation_sql: Optional[str] = None
         self.compile_condition = kwargs.pop("compile_condition", None)
         self.child_builder = kwargs.pop("child_builder", None)
         self.breadcrumb = kwargs.pop("breadcrumb", rule_id)
@@ -381,6 +398,9 @@ class DuckDBCheckGenerator(ABC):
         if hasattr(self, "sample_sql"):
             chk.sample_sql = self.sample_sql
 
+        if self.violation_sql:
+            chk.violation_sql = self.violation_sql
+
         return chk
 
     def _apply_condition(self, violation_pred_sql: str) -> str:
@@ -392,6 +412,25 @@ class DuckDBCheckGenerator(ABC):
         if not cond:
             return violation_pred_sql
         return f"(({violation_pred_sql})) AND ({cond})"
+
+    def _apply_condition_to_table(self, requirement_sql: str) -> str:
+        """
+        Restrict the rows a requirement query reads to those matching the
+        effective row_condition_sql, for queries that select from {table_name}
+        without applying the condition themselves.
+
+        Every {table_name} and {{table_name}} occurrence is replaced with a
+        filtered subquery, so templates passed here must use the placeholder
+        only as a FROM source (not in string literals or as a column qualifier).
+        """
+        cond = (self.row_condition_sql or "").strip()
+        if not cond:
+            return requirement_sql
+        filtered = f"(SELECT * FROM {{table_name}} WHERE {cond})"
+        # Templates use both {table_name} and {{table_name}}
+        return re.sub(
+            r"\{\{table_name\}\}|\{table_name\}", lambda _: filtered, requirement_sql
+        )
 
     def _lit(self, v) -> str:
         if v is None:
@@ -534,6 +573,7 @@ class TypeStringCheckGenerator(DuckDBCheckGenerator):
         # Requirement SQL (finds violations)
         condition = f"{col} IS NOT NULL AND typeof({col}) != 'VARCHAR'"
         condition = self._apply_condition(condition)
+        self.violation_sql = condition
 
         requirement_sql = f"""
         WITH invalid AS (
@@ -569,8 +609,9 @@ class TypeJSONCheckGenerator(DuckDBCheckGenerator):
         message = self.errorMessage or f"{col} {keyword} be of type JSON."
         msg_sql = message.replace("'", "''")
 
-        condition = f"{col} IS NOT NULL AND NOT json_valid(CAST({col} AS VARCHAR))"
+        condition = f"{col} IS NOT NULL AND NOT json_valid({_json_text_sql(col)})"
         condition = self._apply_condition(condition)
+        self.violation_sql = condition
 
         requirement_sql = f"""
         WITH invalid AS (
@@ -585,7 +626,7 @@ class TypeJSONCheckGenerator(DuckDBCheckGenerator):
         """
 
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND typeof({col}) = 'JSON'"
+            f"{col} IS NOT NULL AND json_valid({_json_text_sql(col)})"
         )
 
         return SQLQuery(
@@ -693,6 +734,16 @@ class TypeDateTimeGenerator(DuckDBCheckGenerator):
 
 class FormatNumericGenerator(DuckDBCheckGenerator):
     REQUIRED_KEYS = {"ColumnName"}
+    # NumericFormat: no plus sign, and no plus sign on the exponent
+    NUMERIC_PATTERN = r"^-?([0-9]*[.])?[0-9]+([eE]-?[0-9]+)?$"
+    # Native numeric columns render as text like 1e+20, so they keep the signs
+    NATIVE_NUMERIC_PATTERN = r"^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$"
+
+    def _valid_sql(self, col: str) -> str:
+        return (
+            f"(TRIM({col}::TEXT) ~ '{self.NUMERIC_PATTERN}' OR "
+            f"(typeof({col}) != 'VARCHAR' AND TRIM({col}::TEXT) ~ '{self.NATIVE_NUMERIC_PATTERN}'))"
+        )
 
     # Generate numeric format validation check
     def generateSql(self) -> SQLQuery:
@@ -700,13 +751,13 @@ class FormatNumericGenerator(DuckDBCheckGenerator):
         keyword = self._get_validation_keyword()
         message = (
             self.errorMessage
-            or f"{col} {keyword} be a numeric value (optional +/- sign, optional decimal, optional scientific notation)."
+            or f"{col} {keyword} be a numeric value (optional minus sign, optional decimal, optional scientific notation)."
         )
         msg_sql = message.replace("'", "''")
 
         # Requirement SQL (finds violations)
-        # Pattern supports: 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10, 1.23E+10, etc.
-        condition = f"{col} IS NOT NULL AND NOT (TRIM({col}::TEXT) ~ '^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$')"
+        # Pattern supports: 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10
+        condition = f"{col} IS NOT NULL AND NOT {self._valid_sql(col)}"
         condition = self._apply_condition(condition)
 
         requirement_sql = f"""
@@ -723,7 +774,7 @@ class FormatNumericGenerator(DuckDBCheckGenerator):
 
         # Predicate SQL (for condition mode)
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND (TRIM({col}::TEXT) ~ '^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$')"
+            f"{col} IS NOT NULL AND {self._valid_sql(col)}"
         )
 
         return SQLQuery(
@@ -735,8 +786,7 @@ class FormatNumericGenerator(DuckDBCheckGenerator):
         col = self.params.ColumnName
 
         # Build condition to find violating rows
-        # Pattern supports: 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10, 1.23E+10, etc.
-        condition = f"{col} IS NOT NULL AND NOT (TRIM({col}::TEXT) ~ '^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$')"
+        condition = f"{col} IS NOT NULL AND NOT {self._valid_sql(col)}"
         condition = self._apply_condition(condition)
 
         return f"""
@@ -757,16 +807,23 @@ class FormatNumericGenerator(DuckDBCheckGenerator):
 class FormatStringGenerator(DuckDBCheckGenerator):
     REQUIRED_KEYS = {"ColumnName"}
 
-    # Generate string format validation check for ASCII characters
+    # StringHandling-A-001-M: string values MUST be valid Unicode. DuckDB VARCHAR is
+    # always valid UTF-8 (the loaders reject invalid UTF-8 text), so only BLOB values,
+    # such as Parquet binary columns, can hold bytes that are not valid UTF-8.
+    def _invalid_unicode_condition(self, col: str) -> str:
+        return (
+            f"{col} IS NOT NULL AND typeof({col}) = 'BLOB' "
+            f"AND TRY(decode({col}::BLOB)) IS NULL"
+        )
+
     def generateSql(self) -> SQLQuery:
         col = self.params.ColumnName
         keyword = self._get_validation_keyword()
-        message = self.errorMessage or f"{col} {keyword} contain only ASCII characters."
+        message = self.errorMessage or f"{col} {keyword} contain valid Unicode strings."
         msg_sql = message.replace("'", "''")
 
         # Requirement SQL (finds violations)
-        condition = f"{col} IS NOT NULL AND NOT ({col}::TEXT ~ '^[\\x00-\\x7F]*$')"
-        condition = self._apply_condition(condition)
+        condition = self._apply_condition(self._invalid_unicode_condition(col))
 
         requirement_sql = f"""
         WITH invalid AS (
@@ -782,7 +839,7 @@ class FormatStringGenerator(DuckDBCheckGenerator):
 
         # Predicate SQL (for condition mode)
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND ({col}::TEXT ~ '^[\\x00-\\x7F]*$')"
+            f"{col} IS NOT NULL AND NOT ({self._invalid_unicode_condition(col)})"
         )
 
         return SQLQuery(
@@ -793,9 +850,8 @@ class FormatStringGenerator(DuckDBCheckGenerator):
         """Return SQL to fetch sample violating rows for display"""
         col = self.params.ColumnName
 
-        # Build condition to find violating rows (non-ASCII characters)
-        condition = f"{col} IS NOT NULL AND NOT ({col}::TEXT ~ '^[\\x00-\\x7F]*$')"
-        condition = self._apply_condition(condition)
+        # Build condition to find violating rows (values that are not valid Unicode)
+        condition = self._apply_condition(self._invalid_unicode_condition(col))
 
         return f"""
         SELECT {col}
@@ -1019,6 +1075,13 @@ class FormatUnitGenerator(DuckDBCheckGenerator):
         # Count-based units pattern (flexible - matches alphanumeric words with optional spaces)
         # This captures any reasonable count unit like "Request", "API Request", "vCPU", "WriteCapacityUnit", etc.
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
+        count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
+
+        # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
+        compound_pattern = f"({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern}|{count_plural_pattern})"
 
         # Pattern 1: Standalone units
         # - Data size units: "GB", "KB", etc.
@@ -1028,28 +1091,25 @@ class FormatUnitGenerator(DuckDBCheckGenerator):
             f"^({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
         )
 
-        # Pattern 2: <unit>-<plural-time-units> – "GB-Hours", "Request-Days", "API Request-Months"
-        # Any unit (data size or count) combined with plural time units
-        patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern})$"
-        )
+        # Pattern 2: compound units – "GB-Hours", "Request-Tokens", "API Request-Months"
+        patterns.append(f"^{compound_pattern}$")
 
         # Pattern 3: <unit>/<singular-time-unit> – "GB/Hour", "Request/Day", "API Request/Second"
         # Any unit (data size or count) as a rate per time unit
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/({time_singular_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/({time_singular_pattern})$"
         )
 
         # Pattern 4: <quantity> <units> – "1000 Requests", "5000 API Requests"
         # Numeric quantity followed by any unit
         patterns.append(
-            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
+            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern}|{compound_pattern})$"
         )
 
         # Pattern 5: <units>/<interval> <plural-time-units> – "Requests/3 Months", "API Requests/5 Days"
         # Units per interval of time
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/[0-9]+ ({time_plural_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/[0-9]+ ({time_plural_pattern})$"
         )
 
         # Combine all patterns with OR
@@ -1133,7 +1193,7 @@ class FormatJSONGenerator(DuckDBCheckGenerator):
         msg_sql = message.replace("'", "''")
 
         invalid_predicate = (
-            f"{col} IS NOT NULL AND NOT json_valid(CAST({col} AS VARCHAR))"
+            f"{col} IS NOT NULL AND NOT json_valid({_json_text_sql(col)})"
         )
         condition = self._apply_condition(invalid_predicate)
 
@@ -1150,7 +1210,7 @@ class FormatJSONGenerator(DuckDBCheckGenerator):
         """
 
         predicate_sql = self._apply_condition(
-            f"{col} IS NOT NULL AND json_valid(CAST({col} AS VARCHAR))"
+            f"{col} IS NOT NULL AND json_valid({_json_text_sql(col)})"
         )
 
         return SQLQuery(
@@ -1380,6 +1440,7 @@ class CheckValueGenerator(DuckDBCheckGenerator):
 
         # Apply conditional logic if present (for requirement SQL)
         condition = self._apply_condition(condition)
+        self.violation_sql = condition
         msg_sql = message.replace("'", "''")
 
         requirement_sql = f"""
@@ -1595,6 +1656,7 @@ class CheckStringEndsWithGenerator(DuckDBCheckGenerator):
 
         condition = f"{col} IS NOT NULL AND NOT ends_with(CAST({col} AS VARCHAR), '{value_sql}')"
         condition = self._apply_condition(condition)
+        self.violation_sql = condition
 
         requirement_sql = f"""
         WITH invalid AS (
@@ -2306,7 +2368,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND (
                         {extracted_value} IS NULL
                         OR json_array_length({extracted_value}) = 0
@@ -2325,7 +2387,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2342,7 +2404,7 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND (
                         {extracted_value} IS NULL
                         OR {type_check_expr(extracted_value)} != '{expected_type_normalized}'
@@ -2356,13 +2418,13 @@ class JSONCheckPathTypeGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {type_check_expr(extracted_value)} = '{expected_type_normalized}'
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -2433,7 +2495,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND EXISTS (
@@ -2450,7 +2512,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2467,7 +2529,7 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND NOT {keyvalue_check(extracted_value)}
             )
@@ -2479,13 +2541,13 @@ class JSONCheckPathKeyValueFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {keyvalue_check(extracted_value)}
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -2569,7 +2631,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND EXISTS (
@@ -2586,7 +2648,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2603,7 +2665,7 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND NOT {keys_check(extracted_value)}
             )
@@ -2615,13 +2677,13 @@ class JSONCheckPathKeyStartsWithGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {keys_check(extracted_value)}
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -2688,7 +2750,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND (
@@ -2713,7 +2775,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_array_length({extracted_value}) > 0
                 AND NOT EXISTS (
@@ -2735,7 +2797,7 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_type({extracted_value}) IN ('OBJECT', 'JSON')
                     AND '{key_name_escaped}' NOT IN (SELECT unnest(json_keys({extracted_value})))
@@ -2748,14 +2810,14 @@ class JSONCheckPathKeyExistsGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND json_type({extracted_value}) IN ('OBJECT', 'JSON')
                 AND '{key_name_escaped}' IN (SELECT unnest(json_keys({extracted_value})))
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -2821,7 +2883,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -2838,7 +2900,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -2854,7 +2916,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -2871,7 +2933,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -2889,7 +2951,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT != 'null'
                 )
@@ -2901,7 +2963,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT = 'null')
                 """
             else:
@@ -2910,7 +2972,7 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != {value_json})
                 )
                 SELECT
@@ -2921,13 +2983,13 @@ class JSONCheckPathValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT = {value_json}
                 """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -2985,7 +3047,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -3002,7 +3064,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -3018,7 +3080,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND json_array_length({extracted_value}) > 0
                         AND EXISTS (
@@ -3035,7 +3097,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND json_array_length({extracted_value}) > 0
                     AND NOT EXISTS (
@@ -3054,7 +3116,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT = 'null'
                 )
@@ -3066,7 +3128,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != 'null')
                 """
             else:
@@ -3075,7 +3137,7 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
                     SELECT 1
                     FROM {{table_name}}
                     WHERE {col} IS NOT NULL
-                        AND json_valid({col}::TEXT)
+                        AND json_valid({_json_text_sql(col)})
                         AND {extracted_value} IS NOT NULL
                         AND {extracted_value}::TEXT = {value_json}
                 )
@@ -3087,12 +3149,12 @@ class JSONCheckPathNotValueGenerator(DuckDBCheckGenerator):
 
                 predicate_sql = f"""
                     {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND ({extracted_value} IS NULL OR {extracted_value}::TEXT != {value_json})
                 """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3152,8 +3214,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 FROM {{table_name}}
                 WHERE {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND (
@@ -3178,8 +3240,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
             predicate_sql = f"""
                 {col_a} IS NOT NULL
                 AND {col_b} IS NOT NULL
-                AND json_valid({col_a}::TEXT)
-                AND json_valid({col_b}::TEXT)
+                AND json_valid({_json_text_sql(col_a)})
+                AND json_valid({_json_text_sql(col_b)})
                 AND {extracted_a} IS NOT NULL
                 AND {extracted_b} IS NOT NULL
                 AND json_array_length({extracted_a}) = json_array_length({extracted_b})
@@ -3204,8 +3266,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
-                        AND json_valid({col_b}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
+                        AND json_valid({_json_text_sql(col_b)})
                         AND {extracted_a} IS NOT NULL
                         AND {extracted_b} IS NOT NULL
                         AND json_array_length({extracted_a}) > 0
@@ -3226,8 +3288,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND json_array_length({extracted_a}) > 0
@@ -3248,7 +3310,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
                         AND {extracted_a} IS NOT NULL
                         AND json_array_length({extracted_a}) > 0
                         AND EXISTS (
@@ -3268,7 +3330,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
                     AND {extracted_a} IS NOT NULL
                     AND json_array_length({extracted_a}) > 0
                     AND NOT EXISTS (
@@ -3288,8 +3350,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 FROM {{table_name}}
                 WHERE {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_b} IS NOT NULL
                     AND json_array_length({extracted_b}) > 0
@@ -3310,8 +3372,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
             predicate_sql = f"""
                 {col_a} IS NOT NULL
                 AND {col_b} IS NOT NULL
-                AND json_valid({col_a}::TEXT)
-                AND json_valid({col_b}::TEXT)
+                AND json_valid({_json_text_sql(col_a)})
+                AND json_valid({_json_text_sql(col_b)})
                 AND {extracted_a} IS NOT NULL
                 AND {extracted_b} IS NOT NULL
                 AND json_array_length({extracted_b}) > 0
@@ -3334,8 +3396,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
-                        AND json_valid({col_b}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
+                        AND json_valid({_json_text_sql(col_b)})
                         AND ({extracted_a} IS NOT NULL OR {extracted_b} IS NOT NULL)
                         AND (
                             ({extracted_a} IS NULL AND {extracted_b} IS NOT NULL)
@@ -3352,8 +3414,8 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
-                    AND json_valid({col_b}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
+                    AND json_valid({_json_text_sql(col_b)})
                     AND (
                         ({extracted_a} IS NULL AND {extracted_b} IS NULL)
                         OR ({extracted_a} IS NOT NULL AND {extracted_b} IS NOT NULL
@@ -3369,7 +3431,7 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                     FROM {{table_name}}
                     WHERE {col_a} IS NOT NULL
                         AND {col_b} IS NOT NULL
-                        AND json_valid({col_a}::TEXT)
+                        AND json_valid({_json_text_sql(col_a)})
                         AND {extracted_a} IS NOT NULL
                         AND {extracted_a}::TEXT != ('"' || {col_b}::TEXT || '"')
                 )
@@ -3382,13 +3444,13 @@ class JSONCheckPathSameValueGenerator(DuckDBCheckGenerator):
                 predicate_sql = f"""
                     {col_a} IS NOT NULL
                     AND {col_b} IS NOT NULL
-                    AND json_valid({col_a}::TEXT)
+                    AND json_valid({_json_text_sql(col_a)})
                     AND {extracted_a} IS NOT NULL
                     AND {extracted_a}::TEXT = ('"' || {col_b}::TEXT || '"')
                 """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3405,7 +3467,7 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
     - Path: JSONPath expression to extract element(s)
 
     Validation:
-    - Checks that extracted values match numeric pattern: ^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$
+    - Checks that extracted values match numeric pattern: ^-?([0-9]*[.])?[0-9]+([eE]-?[0-9]+)?$
     - Supports both array paths (with [*]) and single value paths
     - Only validates non-null JSON values
     """
@@ -3418,15 +3480,15 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
         keyword = self._get_validation_keyword()
         message = (
             self.errorMessage
-            or f"{col} at path {path} {keyword} contain numeric values (optional +/- sign, optional decimal, optional scientific notation)."
+            or f"{col} at path {path} {keyword} contain numeric values (optional minus sign, optional decimal, optional scientific notation)."
         )
         msg_sql = message.replace("'", "''")
 
         # Determine if this is an array path or single value path
         is_array_path = "[*]" in path
 
-        # Numeric pattern: supports 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10, 1.23E+10, etc.
-        numeric_pattern = r"^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$"
+        # Numeric pattern: supports 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10
+        numeric_pattern = FormatNumericGenerator.NUMERIC_PATTERN
 
         if is_array_path:
             # Array path: Check if ANY element violates the numeric format
@@ -3437,10 +3499,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -3455,10 +3517,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must be valid numeric format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -3473,10 +3535,10 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT (TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT (TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3487,14 +3549,14 @@ class JSONCheckPathNumericFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must be valid numeric format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR (TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR (TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"') ~ '{numeric_pattern}')
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3567,26 +3629,31 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
         time_singular_pattern = "|".join(time_units_singular)
         time_plural_pattern = "|".join(time_units_plural)
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
+        count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
+
+        # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
+        compound_pattern = f"({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern}|{count_plural_pattern})"
 
         # Pattern 1: Standalone units
         patterns.append(
             f"^({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
         )
-        # Pattern 2: <unit>-<plural-time-units>
-        patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern})$"
-        )
+        # Pattern 2: compound units
+        patterns.append(f"^{compound_pattern}$")
         # Pattern 3: <unit>/<singular-time-unit>
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/({time_singular_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/({time_singular_pattern})$"
         )
         # Pattern 4: <quantity> <units>
         patterns.append(
-            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
+            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern}|{compound_pattern})$"
         )
         # Pattern 5: <units>/<interval> <plural-time-units>
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/[0-9]+ ({time_plural_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/[0-9]+ ({time_plural_pattern})$"
         )
 
         # Combine all patterns with OR
@@ -3617,10 +3684,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -3635,10 +3702,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must match unit format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -3653,10 +3720,10 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT regexp_matches(TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"'), '{combined_pattern}')
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT regexp_matches(TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"'), '{combined_pattern}')
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3667,14 +3734,14 @@ class JSONCheckPathUnitFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must match unit format
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR regexp_matches(TRIM(json_extract({col}::TEXT, '{path}')::TEXT, '"'), '{combined_pattern}')
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR regexp_matches(TRIM(json_extract({_json_text_sql(col)}, '{path}')::TEXT, '"'), '{combined_pattern}')
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3732,7 +3799,7 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
                     SELECT COUNT(DISTINCT child_value)
                     FROM (
                         SELECT json_extract(parent_elem::TEXT, '{full_child_path}') AS child_value
-                        FROM unnest(json_extract({col}::TEXT, '{parent_path}')) AS t(parent_elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{parent_path}')) AS t(parent_elem)
                         WHERE parent_elem IS NOT NULL
                           AND parent_elem::TEXT != 'null'
                           AND json_extract(parent_elem::TEXT, '{full_child_path}') IS NOT NULL
@@ -3741,8 +3808,8 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
                 ) AS distinct_count
             FROM {{{{table_name}}}}
             WHERE {col} IS NOT NULL
-              AND json_valid({col}::TEXT)
-              AND json_array_length(json_extract({col}::TEXT, '{parent_path}')) > 0
+              AND json_valid({_json_text_sql(col)})
+              AND json_array_length(json_extract({_json_text_sql(col)}, '{parent_path}')) > 0
         ),
         violations AS (
             SELECT {col}
@@ -3758,12 +3825,12 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
         # Predicate: distinct count must equal expected count
         predicate_sql = f"""
         {col} IS NULL
-        OR NOT json_valid({col}::TEXT)
+        OR NOT json_valid({_json_text_sql(col)})
         OR (
             SELECT COUNT(DISTINCT child_value)
             FROM (
                 SELECT json_extract(parent_elem::TEXT, '{full_child_path}') AS child_value
-                FROM unnest(json_extract({col}::TEXT, '{parent_path}')) AS t(parent_elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{parent_path}')) AS t(parent_elem)
                 WHERE parent_elem IS NOT NULL
                   AND parent_elem::TEXT != 'null'
                   AND json_extract(parent_elem::TEXT, '{full_child_path}') IS NOT NULL
@@ -3773,7 +3840,7 @@ class JSONCheckPathDistinctParentGenerator(DuckDBCheckGenerator):
         """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3815,7 +3882,7 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND NOT json_valid({col}::TEXT)
+                  AND NOT json_valid({_json_text_sql(col)})
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3825,11 +3892,11 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
             {col} IS NULL
-            OR json_valid({col}::TEXT)
+            OR json_valid({_json_text_sql(col)})
             """
 
             return SQLQuery(
-                requirement_sql=requirement_sql.strip(),
+                requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
                 predicate_sql=self._apply_condition(predicate_sql.strip()),
             )
 
@@ -3852,10 +3919,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
+                  AND json_valid({_json_text_sql(col)})
                   AND EXISTS (
                       SELECT 1
-                      FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                      FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                       WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT json_valid(elem::TEXT)
@@ -3870,10 +3937,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
             # Predicate: All elements must be valid JSON
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
             OR NOT EXISTS (
                 SELECT 1
-                FROM unnest(json_extract({col}::TEXT, '{path}')) AS t(elem)
+                FROM unnest(json_extract({_json_text_sql(col)}, '{path}')) AS t(elem)
                 WHERE elem IS NOT NULL
                   AND elem::TEXT != 'null'
                   AND NOT json_valid(elem::TEXT)
@@ -3888,10 +3955,10 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
                     {col}
                 FROM {{{{table_name}}}}
                 WHERE {col} IS NOT NULL
-                  AND json_valid({col}::TEXT)
-                  AND json_extract({col}::TEXT, '{path}') IS NOT NULL
-                  AND json_extract({col}::TEXT, '{path}')::TEXT != 'null'
-                  AND NOT json_valid(json_extract({col}::TEXT, '{path}')::TEXT)
+                  AND json_valid({_json_text_sql(col)})
+                  AND json_extract({_json_text_sql(col)}, '{path}') IS NOT NULL
+                  AND json_extract({_json_text_sql(col)}, '{path}')::TEXT != 'null'
+                  AND NOT json_valid(json_extract({_json_text_sql(col)}, '{path}')::TEXT)
             )
             SELECT
                 COUNT(*) AS violations,
@@ -3902,14 +3969,14 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
             # Predicate: Value must be valid JSON
             predicate_sql = f"""
             {col} IS NULL
-            OR NOT json_valid({col}::TEXT)
-            OR json_extract({col}::TEXT, '{path}') IS NULL
-            OR json_extract({col}::TEXT, '{path}')::TEXT = 'null'
-            OR json_valid(json_extract({col}::TEXT, '{path}')::TEXT)
+            OR NOT json_valid({_json_text_sql(col)})
+            OR json_extract({_json_text_sql(col)}, '{path}') IS NULL
+            OR json_extract({_json_text_sql(col)}, '{path}')::TEXT = 'null'
+            OR json_valid(json_extract({_json_text_sql(col)}, '{path}')::TEXT)
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -3919,14 +3986,15 @@ class FormatJSONFormatGenerator(DuckDBCheckGenerator):
 
 class JSONFormatStringGenerator(DuckDBCheckGenerator):
     """
-    Check element(s) at JSON path conform to StringHandling requirements (ASCII characters only).
+    Check element(s) at JSON path conform to StringHandling requirements.
 
     Arguments:
         ColumnName: The column containing JSON data
         Path: JSONPath expression (e.g., "$.name" or "$.items[*].label")
 
-    StringHandling requirements:
-    - Strings must contain only ASCII characters ([\x00-\x7f])
+    Each non-null element MUST be a JSON string. JSON text is valid UTF-8, so a
+    JSON string value satisfies StringHandling-A-001-M (valid Unicode); numbers,
+    booleans, objects and arrays are violations.
 
     For array paths (e.g., $.items[*].label), validates ALL string elements.
     """
@@ -3941,7 +4009,7 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
         # Build error message
         message = (
             self.errorMessage
-            or f"{col} at path '{path}' {keyword} contain only ASCII characters"
+            or f"{col} at path '{path}' {keyword} contain valid Unicode strings"
         )
         msg_sql = message.replace("'", "''")
 
@@ -3958,14 +4026,13 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
-                            AND elem::TEXT != 'null'
-                            AND NOT (TRIM(elem::TEXT, '"') ~ '^[\\x00-\\x7F]*$')
+                            AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                     )
             )
             SELECT
@@ -3976,29 +4043,28 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
-                        AND elem::TEXT != 'null'
-                        AND NOT (TRIM(elem::TEXT, '"') ~ '^[\\x00-\\x7F]*$')
+                        AND json_type(elem) NOT IN ('VARCHAR', 'NULL')
                 )
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
-                    AND NOT (TRIM({extracted_value}::TEXT, '"') ~ '^[\\x00-\\x7F]*$')
+                    AND json_type({extracted_value}) <> 'VARCHAR'
             )
             SELECT
                 COUNT(*) AS violations,
@@ -4008,14 +4074,14 @@ class JSONFormatStringGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
-                AND (TRIM({extracted_value}::TEXT, '"') ~ '^[\\x00-\\x7F]*$')
+                AND json_type({extracted_value}) = 'VARCHAR'
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -4093,26 +4159,31 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
         time_singular_pattern = "|".join(time_units_singular)
         time_plural_pattern = "|".join(time_units_plural)
         count_unit_pattern = r"[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)*"
+        # Plural count units are detected by a trailing "s". This heuristic is
+        # intentional: FormatUnit backs SHOULD rules, so it accepts some odd
+        # values (e.g., "Request-Bus") and rejects irregular plurals ("Data").
+        count_plural_pattern = r"(?:[A-Za-z][A-Za-z0-9]*\s+)*[A-Za-z][A-Za-z0-9]*s"
+
+        # <singular-base-unit>-<plural-base-unit>: "GB-Hours", "Core-Hours", "Request-Tokens"
+        compound_pattern = f"({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern}|{count_plural_pattern})"
 
         # Pattern 1: Standalone units
         patterns.append(
             f"^({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
         )
-        # Pattern 2: <unit>-<plural-time-units>
-        patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern})-({time_plural_pattern})$"
-        )
+        # Pattern 2: compound units
+        patterns.append(f"^{compound_pattern}$")
         # Pattern 3: <unit>/<singular-time-unit>
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/({time_singular_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/({time_singular_pattern})$"
         )
         # Pattern 4: <quantity> <units>
         patterns.append(
-            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern})$"
+            f"^[0-9]+ ({data_size_pattern}|{time_singular_pattern}|{time_plural_pattern}|{count_unit_pattern}|{compound_pattern})$"
         )
         # Pattern 5: <units>/<interval> <plural-time-units>
         patterns.append(
-            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern})/[0-9]+ ({time_plural_pattern})$"
+            f"^({data_size_pattern}|{count_unit_pattern}|{time_plural_pattern}|{compound_pattern})/[0-9]+ ({time_plural_pattern})$"
         )
 
         # Combine all patterns with OR
@@ -4146,11 +4217,11 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
                             AND elem::TEXT != 'null'
                             AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -4164,11 +4235,11 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT regexp_matches(TRIM(elem::TEXT, '"'), '{combined_pattern}')
@@ -4176,14 +4247,14 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
                     AND NOT regexp_matches(TRIM({extracted_value}::TEXT, '"'), '{combined_pattern}')
@@ -4196,14 +4267,14 @@ class JSONFormatUnitGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
                 AND regexp_matches(TRIM({extracted_value}::TEXT, '"'), '{combined_pattern}')
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -4224,7 +4295,7 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
     - Optional decimal point with digits
     - Required digits
     - Optional scientific notation (e.g., 1.23e10, 1.23E-5)
-    - Pattern: ^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$
+    - Pattern: ^-?([0-9]*[.])?[0-9]+([eE]-?[0-9]+)?$
 
     For array paths (e.g., $.items[*].price), validates ALL elements.
     """
@@ -4246,8 +4317,8 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
         # Escape single quotes in path for SQL
         path_escaped = path.replace("'", "''")
 
-        # Numeric pattern: supports 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10, 1.23E+10, etc.
-        numeric_pattern = r"^[+-]?([0-9]*[.])?[0-9]+([eE][+-]?[0-9]+)?$"
+        # Numeric pattern: supports 123, -123, 1.23, -1.23, 1.23e10, 1.23e-10
+        numeric_pattern = FormatNumericGenerator.NUMERIC_PATTERN
 
         # Determine if this is an array path (contains [*])
         is_array_path = "[*]" in path
@@ -4259,11 +4330,11 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
-                    AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                    AND json_valid({_json_text_sql(col)})
+                    AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                     AND EXISTS (
                         SELECT 1
-                        FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                        FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                         WHERE elem IS NOT NULL
                             AND elem::TEXT != 'null'
                             AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -4277,11 +4348,11 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
-                AND json_array_length(json_extract({col}::TEXT, '{path_escaped}')) > 0
+                AND json_valid({_json_text_sql(col)})
+                AND json_array_length(json_extract({_json_text_sql(col)}, '{path_escaped}')) > 0
                 AND NOT EXISTS (
                     SELECT 1
-                    FROM unnest(json_extract({col}::TEXT, '{path_escaped}')) AS t(elem)
+                    FROM unnest(json_extract({_json_text_sql(col)}, '{path_escaped}')) AS t(elem)
                     WHERE elem IS NOT NULL
                         AND elem::TEXT != 'null'
                         AND NOT (TRIM(elem::TEXT, '"') ~ '{numeric_pattern}')
@@ -4289,14 +4360,14 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
             """
         else:
             # Single value path
-            extracted_value = f"json_extract({col}::TEXT, '{path_escaped}')"
+            extracted_value = f"json_extract({_json_text_sql(col)}, '{path_escaped}')"
 
             requirement_sql = f"""
             WITH invalid AS (
                 SELECT 1
                 FROM {{table_name}}
                 WHERE {col} IS NOT NULL
-                    AND json_valid({col}::TEXT)
+                    AND json_valid({_json_text_sql(col)})
                     AND {extracted_value} IS NOT NULL
                     AND {extracted_value}::TEXT != 'null'
                     AND NOT (TRIM({extracted_value}::TEXT, '"') ~ '{numeric_pattern}')
@@ -4309,14 +4380,14 @@ class JSONFormatNumericGenerator(DuckDBCheckGenerator):
 
             predicate_sql = f"""
                 {col} IS NOT NULL
-                AND json_valid({col}::TEXT)
+                AND json_valid({_json_text_sql(col)})
                 AND {extracted_value} IS NOT NULL
                 AND {extracted_value}::TEXT != 'null'
                 AND (TRIM({extracted_value}::TEXT, '"') ~ '{numeric_pattern}')
             """
 
         return SQLQuery(
-            requirement_sql=requirement_sql.strip(),
+            requirement_sql=self._apply_condition_to_table(requirement_sql.strip()),
             predicate_sql=self._apply_condition(predicate_sql.strip()),
         )
 
@@ -4700,6 +4771,21 @@ class CompositeANDRuleGenerator(CompositeBaseRuleGenerator):
         return " AND ".join(preds) if preds else "TRUE"
 
 
+def _row_violation_sql(chk) -> Optional[str]:
+    """Row-level violation predicate of a check tree, or None if unknown."""
+    v = getattr(chk, "violation_sql", None)
+    if v:
+        return v
+    nested = getattr(chk, "nestedChecks", None) or []
+    handler = getattr(chk, "nestedCheckHandler", None)
+    if nested and handler in (all, any):
+        parts = [_row_violation_sql(c) for c in nested]
+        if all(parts):
+            joiner = " OR " if handler is all else " AND "
+            return joiner.join(f"({p})" for p in parts)
+    return None
+
+
 class CompositeORRuleGenerator(CompositeBaseRuleGenerator):
     COMPOSITE_NAME = "OR"
     HANDLER = staticmethod(any)
@@ -4777,7 +4863,7 @@ class CompositeORRuleGenerator(CompositeBaseRuleGenerator):
 
                     # OR semantics: child passes if it has fewer violations than total rows
                     # (meaning at least one row matched the condition)
-                    or_child_ok = violations < total_rows
+                    or_child_ok = violations < total_rows and "error" not in det_i
 
                     child_oks.append(or_child_ok)
 
@@ -4803,6 +4889,18 @@ class CompositeORRuleGenerator(CompositeBaseRuleGenerator):
 
                 # OR passes if ANY child passes
                 overall_ok = any(child_oks)
+
+                row_level_violations = None
+                row_preds = [_row_violation_sql(c) for c in original_nested_checks]
+                if row_preds and all(row_preds):
+                    where = " AND ".join(f"({p})" for p in row_preds)
+                    try:
+                        row_level_violations = conn.execute(
+                            f"SELECT COUNT(*) FROM {converter.table_name} WHERE {where}"
+                        ).fetchone()[0]
+                        overall_ok = row_level_violations == 0
+                    except duckdb.Error:
+                        row_level_violations = None  # e.g. missing column
 
                 # Collect information about failed rule IDs from child_details
                 failed_rule_ids = []
@@ -4836,10 +4934,17 @@ class CompositeORRuleGenerator(CompositeBaseRuleGenerator):
                 rule_id = getattr(check, "rule_id", "<rule>")
                 if overall_ok:
                     message = f"{rule_id}: OR passed - satisfied by rules: [{', '.join(passed_rule_ids)}]"
+                elif row_level_violations:
+                    all_child_ids = [d.get("rule_id", "<child>") for d in child_details]
+                    message = f"{rule_id}: OR failed - {row_level_violations} row(s) satisfy none of: [{', '.join(all_child_ids)}]"
                 else:
                     message = f"{rule_id}: OR failed - all child rules failed: [{', '.join(failed_rule_ids)}]"
 
+                if row_level_violations is not None:
+                    composite_violations = row_level_violations
+
                 details = {
+                    "row_level_violations": row_level_violations,
                     "children": child_details,
                     "aggregated": "any",
                     "message": message,
@@ -4879,6 +4984,21 @@ class CompositeORRuleGenerator(CompositeBaseRuleGenerator):
 
         # OR of nothing → FALSE (no rows match)
         return " OR ".join(preds) if preds else "FALSE"
+
+
+def _references_rule(requirement: Any, rule_id: str) -> bool:
+    """True if a requirement's Items reference rule_id through CheckModelRule."""
+    if not isinstance(requirement, dict):
+        return False
+    for item in requirement.get("Items") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("CheckFunction") == "CheckModelRule":
+            if item.get("ModelRuleId") == rule_id:
+                return True
+        elif _references_rule(item, rule_id):
+            return True
+    return False
 
 
 class FocusToDuckDBSchemaConverter:
@@ -5727,6 +5847,21 @@ class FocusToDuckDBSchemaConverter:
                 or getattr(check, "check_type", None),
             }
             return False, details
+        except duckdb.ConversionException as e:
+            # Column values whose type does not match the check (e.g. numbers in
+            # an enum column) fail the rule instead of aborting the run
+            details = {
+                "violations": 1,
+                "message": _msg_for(
+                    check,
+                    f"{getattr(check, 'rule_id', '<rule>')}: Column type mismatch",
+                ),
+                "error": str(e),
+                "timing_ms": (time.perf_counter() - t0) * 1000.0,
+                "check_type": getattr(check, "checkType", None)
+                or getattr(check, "check_type", None),
+            }
+            return False, details
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -6033,8 +6168,11 @@ class FocusToDuckDBSchemaConverter:
                     composite_rule = composite_node.rule
                     composite_function = getattr(composite_rule, "function", None)
 
-                    # Check if it's a composite with a condition
-                    if composite_function == "Composite":
+                    # Only composites that reference this rule in their Items pass their
+                    # condition down; graph children also include plain Dependencies
+                    if composite_function == "Composite" and _references_rule(
+                        composite_rule.validation_criteria.requirement, rule_id
+                    ):
                         composite_cond_spec = self._extract_condition_spec(
                             composite_rule
                         )
@@ -6238,7 +6376,26 @@ class FocusToDuckDBSchemaConverter:
 
         fn = spec.get("CheckFunction")
         if not fn:
-            return None
+            # Some model files (e.g. bundled model-1.2.0.1.json) write composites as
+            # {"AND": [...]} or {"AND": {...}} instead of the canonical
+            # {"CheckFunction": "AND", "Items": [...]}; accept both.
+            for op in ("AND", "OR"):
+                if op in spec:
+                    items = spec[op]
+                    spec = {
+                        "CheckFunction": op,
+                        "Items": items if isinstance(items, list) else [items],
+                    }
+                    fn = op
+                    break
+            else:
+                log.warning(
+                    "%s @ %s: ignoring Condition with no CheckFunction or AND/OR key: %r",
+                    rule_id,
+                    breadcrumb or "Condition",
+                    spec,
+                )
+                return None
 
         # Composites (reuse your composite names)
         if fn == "AND":
@@ -6271,6 +6428,12 @@ class FocusToDuckDBSchemaConverter:
         reg = self.CHECK_GENERATORS.get(fn)
         if not reg:
             # Unknown function name → no filter (or raise if you want strict)
+            log.warning(
+                "%s @ %s: ignoring Condition with unknown CheckFunction %r",
+                rule_id,
+                breadcrumb or "Condition",
+                fn,
+            )
             return None
 
         gen_cls = reg["generator"]
@@ -6636,14 +6799,24 @@ class FocusToDuckDBSchemaConverter:
             results_by_idx, non_applicable_rule_ids
         )
 
+    def _rule_column(self, rule: Any, rule_id: str) -> str:
+        """Column a rule belongs to: Reference for Column rules (IDs such as
+        "CAU-BilledCost-C-001-M"), else the ID prefix ("BilledCost-C-001-M")."""
+        if getattr(rule, "entity_type", None) == "Column":
+            reference = getattr(rule, "reference", None)
+            if reference:
+                return reference
+        return rule_id.split("-")[0]
+
     def _apply_non_applicable_skips(
         self, results_by_idx: Dict[int, Dict[str, Any]]
     ) -> tuple[Set[str], Set[str]]:
         """Mark non-applicable rules and all their descendants as skipped.
 
         This handles both separate plan nodes AND nested children within composites.
-        Also handles column-family rules: when a column presence check is non-applicable,
-        ALL rules for that column are marked non-applicable.
+        Also handles column-family rules: when a column presence check is non-applicable
+        and the column is absent from the data, ALL rules for that column are marked
+        non-applicable.
 
         Returns:
             Tuple of (non_applicable_nested_rule_ids, non_applicable_column_prefixes)
@@ -6656,6 +6829,8 @@ class FocusToDuckDBSchemaConverter:
         non_applicable_rules: Set[int] = set()
         non_applicable_nested_rule_ids: Set[str] = set()
         non_applicable_column_prefixes: Set[str] = set()
+        columns = getattr(getattr(self, "focus_data", None), "columns", None)
+        data_columns = set(columns) if columns is not None else set()
 
         for idx, node in enumerate(self.plan.nodes):
             if not node or not hasattr(node, "rule"):
@@ -6683,7 +6858,12 @@ class FocusToDuckDBSchemaConverter:
                         # Dataset presence rules for columns are like "CostAndUsage-D-NNN-X"
                         # We need to look at the "Reference" field to get the actual column name
                         column_name = getattr(rule, "reference", None)
-                        if column_name and column_name != "CostAndUsage":
+                        # A column that is present is still validated
+                        if (
+                            column_name
+                            and column_name != "CostAndUsage"
+                            and column_name not in data_columns
+                        ):
                             non_applicable_column_prefixes.add(column_name)
 
         # Collect all descendants of non-applicable rules
@@ -6698,7 +6878,7 @@ class FocusToDuckDBSchemaConverter:
                     else None
                 )
                 if rule_id and "-" in rule_id:
-                    column_prefix = rule_id.split("-")[0]
+                    column_prefix = self._rule_column(node.rule, rule_id)
                     if column_prefix in non_applicable_column_prefixes:
                         rules_to_skip.add(idx)
                         if rule_id:
@@ -6783,7 +6963,10 @@ class FocusToDuckDBSchemaConverter:
                                 )
                         # Also check if child rule shares column prefix with non-applicable column
                         elif "-" in child_rule_id:
-                            child_column_prefix = child_rule_id.split("-")[0]
+                            child_node = self._node_by_rule_id(child_rule_id)
+                            child_column_prefix = self._rule_column(
+                                getattr(child_node, "rule", None), child_rule_id
+                            )
                             if child_column_prefix in non_applicable_column_prefixes:
                                 # Only update if not already skipped
                                 if not child.get("skipped", False):
@@ -6946,6 +7129,10 @@ class FocusToDuckDBSchemaConverter:
             if aggregator == "all":
                 # AND: all non-skipped children must pass
                 composite_ok = all(child_oks)
+            elif (
+                aggregator == "any" and details.get("row_level_violations") is not None
+            ):
+                composite_ok = details["row_level_violations"] == 0
             elif aggregator == "any":
                 # OR: at least one non-skipped child must pass
                 composite_ok = any(child_oks)
@@ -7006,6 +7193,12 @@ class FocusToDuckDBSchemaConverter:
                     details["message"] = (
                         f"{rule_id}: AND failed - failed child rules: "
                         f"[{', '.join(failed_children)}]"
+                    )
+                elif details.get("row_level_violations"):
+                    details["message"] = (
+                        f"{rule_id}: OR failed - {details['row_level_violations']} "
+                        f"row(s) satisfy none of: "
+                        f"[{', '.join(c.get('rule_id', '<child>') for c in children)}]"
                     )
                 else:  # any
                     details["message"] = (

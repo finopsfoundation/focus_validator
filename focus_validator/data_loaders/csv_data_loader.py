@@ -95,6 +95,22 @@ class CSVDataLoader:
 
         return polars_dtypes
 
+    @staticmethod
+    def _string_column_overrides(dtype_dict: Dict[str, Any]) -> Dict[str, pl.DataType]:
+        """
+        Return Utf8 schema overrides for the columns the spec types as string.
+
+        Any CSV text is a valid string, so these columns are never inferred:
+        inferring all-digit IDs as integers would fail TypeString and drop
+        leading zeros.
+        """
+        return {
+            col: pl.Utf8()
+            for col, dtype in dtype_dict.items()
+            if (isinstance(dtype, str) and dtype == "string")
+            or (isinstance(dtype, pl.DataType) and dtype == pl.Utf8)
+        }
+
     def _peek_for_all_null_columns(
         self, filename_or_buffer, dtype_dict, peek_rows=5000
     ):
@@ -182,20 +198,22 @@ class CSVDataLoader:
                 filename_or_buffer, dtype_dict
             )
 
-            # Convert to Polars schema - only for all-NULL columns to force their types
-            # For columns with data, let Polars infer so we can detect type mismatches
-            polars_dtypes_to_force = {}
-            if all_null_columns:
-                forced_dtypes = {
-                    col: dtype
-                    for col, dtype in dtype_dict.items()
-                    if col in all_null_columns
+            # Convert to Polars schema - force the spec type for all-NULL columns and
+            # for string columns (any CSV text is a valid string, and inferring all-digit
+            # IDs as integers would fail TypeString and drop leading zeros).
+            # For other columns, let Polars infer so we can detect type mismatches
+            spec_polars_dtypes = self._convert_pandas_to_polars_dtypes(dtype_dict)
+            polars_dtypes_to_force = self._string_column_overrides(dtype_dict)
+            polars_dtypes_to_force.update(
+                {
+                    col: spec_polars_dtypes[col]
+                    for col in all_null_columns
+                    if col in spec_polars_dtypes
                 }
-                polars_dtypes_to_force = self._convert_pandas_to_polars_dtypes(
-                    forced_dtypes
-                )
+            )
+            if polars_dtypes_to_force:
                 self.log.info(
-                    f"Forcing types for {len(polars_dtypes_to_force)} all-NULL columns: "
+                    f"Forcing types for {len(polars_dtypes_to_force)} all-NULL or string columns: "
                     f"{', '.join(sorted(polars_dtypes_to_force.keys()))}"
                 )
 
@@ -203,8 +221,8 @@ class CSVDataLoader:
                 f"Attempting to load with forced Polars dtypes: {polars_dtypes_to_force}"
             )
 
-            # Use schema_overrides only for all-NULL columns
-            # For other columns, let Polars infer from data so type checks can catch mismatches
+            # schema_overrides covers all-NULL and string columns only; other columns
+            # are inferred from the data so type checks can catch mismatches
             df = pl.read_csv(
                 filename_or_buffer,
                 schema_overrides=(
@@ -221,6 +239,19 @@ class CSVDataLoader:
                     "NULL",
                 ],  # Common invalid values
             )
+
+            # Whole numbers are valid decimals; widen integer columns the spec types as decimal
+            decimal_columns = [
+                col
+                for col, dtype in spec_polars_dtypes.items()
+                if dtype == pl.Float64
+                and col in df.columns
+                and df[col].dtype.is_integer()
+            ]
+            if decimal_columns:
+                df = df.with_columns(
+                    [pl.col(col).cast(pl.Float64) for col in decimal_columns]
+                )
 
             # Apply datetime conversions for columns specified in parse_dates_list
             for col in parse_dates_list:
@@ -266,9 +297,11 @@ class CSVDataLoader:
         try:
             self.log.debug("Starting load with coercion for failed columns...")
 
-            # Load CSV without any type specifications - let Polars infer
+            # Load CSV with only string columns forced (so IDs keep their exact text);
+            # let Polars infer the rest
             df = pl.read_csv(
                 filename_or_buffer,
+                schema_overrides=self._string_column_overrides(dtype_dict) or None,
                 infer_schema_length=10000,
                 null_values=[
                     "INVALID",
@@ -375,6 +408,7 @@ class CSVDataLoader:
             # Last resort: basic CSV loading with resilience options
             return pl.read_csv(
                 filename_or_buffer,
+                schema_overrides=self._string_column_overrides(dtype_dict) or None,
                 null_values=[
                     "INVALID",
                     "INVALID_COST",
@@ -403,7 +437,7 @@ class CSVDataLoader:
         """
         try:
             # Check if already datetime type
-            if isinstance(series.dtype, pl.Datetime):
+            if isinstance(series.dtype, (pl.Datetime, pl.Date)):
                 # Already datetime, but validate that conversion was successful
                 # If there are nulls, it means some values failed to convert
                 if series.null_count() > 0:
@@ -413,6 +447,11 @@ class CSVDataLoader:
                         series.null_count(),
                     )
                     return None
+
+                # Date-only values carry no time; keep them as text so the
+                # column stays present and the datetime format rules report it
+                if isinstance(series.dtype, pl.Date):
+                    return series.cast(pl.Utf8)
 
                 # All values converted successfully, ensure UTC timezone
                 if series.dtype.time_zone is None:
