@@ -88,6 +88,13 @@ class TestCheckNotValueCondition(unittest.TestCase):
         result = self._result(["Usage", "Purchase"], [None, None], ["SKU-1", "SKU-2"])
         self.assertTrue(result["ok"], f"Rule should PASS but got: {result}")
 
+    def test_row_with_other_charge_class_is_checked(self):
+        # Not an allowed ChargeClass value, but it is still not "Correction",
+        # so the condition must keep the row in scope
+        result = self._result(["Usage"], ["Other"], [None])
+        self.assertFalse(result["ok"], f"Rule should FAIL but got: {result}")
+        self.assertEqual(result["details"]["violations"], 1)
+
     def test_correction_row_is_not_checked(self):
         result = self._result(["Usage"], ["Correction"], [None])
         self.assertTrue(result["ok"], f"Rule should PASS but got: {result}")
