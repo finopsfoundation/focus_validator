@@ -1522,7 +1522,8 @@ class CheckNotValueGenerator(DuckDBCheckGenerator):
             else:
                 message = self.errorMessage or f"{col} {keyword} NOT be '{value}'."
             condition = f"({col} IS NOT NULL AND {col} = '{val_escaped}')"
-            predicate = f"({col} IS NOT NULL AND {col} <> '{val_escaped}')"
+            # NULL is not the value either, so those rows stay in scope
+            predicate = f"({col} IS NULL OR {col} <> '{val_escaped}')"
 
         # Apply conditional logic if present
         condition = self._apply_condition(condition)
