@@ -40,3 +40,41 @@ jobs:
       - name: Test with pytest
         run: |
           poetry run pytest
+
+  # The dependency range still allows DuckDB 1.x, but a fresh `poetry lock`
+  # resolves the newest 2.x release. Exercise the minimum supported 1.x
+  # version explicitly so the low end of the range stays tested.
+  test-duckdb-1x:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v3
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install poetry
+        uses: abatilo/actions-poetry@v2
+      - name: Setup a local virtual environment
+        run: |
+          poetry config virtualenvs.create true --local
+          poetry config virtualenvs.in-project true --local
+          poetry lock
+      - uses: actions/cache@v3
+        name: Define a cache for the virtual environment based on the dependencies lock file
+        with:
+          path: ./.venv
+          key: venv-duckdb-1x-${{ hashFiles('poetry.lock') }}-${{ matrix.os }}-${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          poetry install
+      - name: Pin DuckDB to the minimum supported 1.x release
+        run: |
+          poetry run pip install "duckdb==1.4.1"
+      - name: Test with pytest
+        run: |
+          poetry run pytest
