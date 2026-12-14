@@ -59,11 +59,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install poetry
         uses: abatilo/actions-poetry@v2
-      - name: Setup a local virtual environment
+      - name: Setup a local virtual environment and pin DuckDB 1.x
         run: |
           poetry config virtualenvs.create true --local
           poetry config virtualenvs.in-project true --local
-          poetry lock
+          poetry add --lock --no-interaction "duckdb==1.4.1"
       - uses: actions/cache@v3
         name: Define a cache for the virtual environment based on the dependencies lock file
         with:
@@ -72,9 +72,6 @@ jobs:
       - name: Install dependencies
         run: |
           poetry install
-      - name: Pin DuckDB to the minimum supported 1.x release
-        run: |
-          poetry run pip install "duckdb==1.4.1"
       - name: Test with pytest
         run: |
           poetry run pytest
