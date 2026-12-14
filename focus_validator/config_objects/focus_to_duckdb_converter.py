@@ -685,7 +685,8 @@ class TypeDateTimeGenerator(DuckDBCheckGenerator):
     REQUIRED_KEYS = {"ColumnName"}
 
     # Validate the *type* is datetime-like:
-    # - Accept native DATE, TIMESTAMP, TIMESTAMP_NS, TIMESTAMP WITH TIME ZONE
+    # - Accept native DATE, TIMESTAMP, TIMESTAMP_NS, TIMESTAMPTZ_NS,
+    #   TIMESTAMP WITH TIME ZONE
     # - Also accept ISO 8601 UTC text: YYYY-MM-DDTHH:mm:ssZ
     def generateSql(self) -> SQLQuery:
         col = self.params.ColumnName
@@ -700,7 +701,7 @@ class TypeDateTimeGenerator(DuckDBCheckGenerator):
         # Requirement SQL (finds violations)
         condition = (
             f"{col} IS NOT NULL "
-            f"AND typeof({col}) NOT IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
+            f"AND typeof({col}) NOT IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMPTZ_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
             f"AND NOT ({col}::TEXT ~ '^[0-9]{{4}}-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z$')"
         )
         condition = self._apply_condition(condition)
@@ -720,7 +721,7 @@ class TypeDateTimeGenerator(DuckDBCheckGenerator):
         # Predicate SQL (for condition mode)
         predicate_sql = self._apply_condition(
             f"{col} IS NOT NULL "
-            f"AND (typeof({col}) IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
+            f"AND (typeof({col}) IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMPTZ_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
             f"OR ({col}::TEXT ~ '^[0-9]{{4}}-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z$'))"
         )
 
@@ -881,11 +882,12 @@ class FormatDateTimeGenerator(DuckDBCheckGenerator):
         msg_sql = message.replace("'", "''")
 
         # Requirement SQL (finds violations)
-        # Check for valid datetime types (TIMESTAMP, TIMESTAMP_NS, TIMESTAMP WITH TIME ZONE, DATE)
+        # Check for valid datetime types (TIMESTAMP, TIMESTAMP_NS, TIMESTAMPTZ_NS,
+        # TIMESTAMP WITH TIME ZONE, DATE)
         # or valid ISO 8601 UTC strings that can be parsed as datetime
         condition = (
             f"{col} IS NOT NULL "
-            f"AND typeof({col}) NOT IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
+            f"AND typeof({col}) NOT IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMPTZ_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
             f"AND NOT (typeof({col}) = 'VARCHAR' AND {col}::TEXT ~ '^[0-9]{{4}}-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z?$' "
             f"AND TRY_CAST({col} AS TIMESTAMP) IS NOT NULL)"
         )
@@ -906,7 +908,7 @@ class FormatDateTimeGenerator(DuckDBCheckGenerator):
         # Predicate SQL (for condition mode)
         predicate_sql = self._apply_condition(
             f"{col} IS NOT NULL "
-            f"AND (typeof({col}) IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
+            f"AND (typeof({col}) IN ('TIMESTAMP', 'TIMESTAMP_NS', 'TIMESTAMPTZ_NS', 'TIMESTAMP WITH TIME ZONE', 'DATE') "
             f"OR (typeof({col}) = 'VARCHAR' AND {col}::TEXT ~ '^[0-9]{{4}}-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z?$' "
             f"AND TRY_CAST({col} AS TIMESTAMP) IS NOT NULL))"
         )

@@ -1,8 +1,14 @@
+import tempfile
 import unittest
-import pandas as pd
 from io import StringIO
-from helper import load_rule_data_from_file
-from helper import SpecRulesFromData
+from pathlib import Path
+
+import pandas as pd
+import polars as pl
+
+from focus_validator.data_loaders.parquet_data_loader import ParquetDataLoader
+from helper import SpecRulesFromData, load_rule_data_from_file
+
 
 class TestTypeDateTime(unittest.TestCase):
     """Test datetimes."""
@@ -80,6 +86,46 @@ class TestTypeDateTime(unittest.TestCase):
         # Check that we have exactly 0 violations (all rows should pass case-sensitive matching)
         violations = rule_result.get("details", {}).get("violations", 0)
         self.assertEqual(violations, 0, f"Expected 0 violations but got {violations}")
+
+    def test_rule_pass_nanosecond_utc_column(self):
+        """A nanosecond UTC timestamp column must pass the type and format rules.
+
+        pandas writes UTC datetimes as nanosecond timestamps by default. DuckDB
+        2.x reports that column type as TIMESTAMPTZ_NS, while 1.x reports
+        TIMESTAMP WITH TIME ZONE, so both names must be accepted.
+        """
+        df = pd.DataFrame(
+            {
+                "BillingPeriodStart": pd.to_datetime(
+                    ["2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z"], utc=True
+                ).astype("datetime64[ns, UTC]")
+            }
+        )
+        self.assertEqual(df["BillingPeriodStart"].dtype, "datetime64[ns, UTC]")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            parquet_path = Path(tmpdir) / "focus.parquet"
+            df.to_parquet(parquet_path)
+            focus_data = ParquetDataLoader(str(parquet_path)).load()
+
+        self.assertEqual(
+            focus_data.schema["BillingPeriodStart"], pl.Datetime("ns", "UTC")
+        )
+        results = self.spec_rules.validate(focus_data=focus_data)
+
+        for rule_id in (
+            "BillingPeriodStart-C-001-M",
+            "BillingPeriodStart-C-002-M",
+        ):
+            rule_result = results.by_rule_id[rule_id]
+            self.assertTrue(
+                rule_result.get("ok"),
+                f"{rule_id} should PASS but got: {rule_result}",
+            )
+            violations = rule_result.get("details", {}).get("violations", 0)
+            self.assertEqual(
+                violations, 0, f"Expected 0 violations but got {violations}"
+            )
 
     def test_rule_fail_scenario(self):
         """Test failure."""

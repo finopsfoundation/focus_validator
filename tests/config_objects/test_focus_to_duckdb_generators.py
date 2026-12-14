@@ -414,6 +414,29 @@ class TestCheckStringEndsWithGenerator(unittest.TestCase):
         self.assertEqual(generator.getCheckType(), "check_string_ends_with")
 
 
+class TestDateTimeTypeNames(unittest.TestCase):
+    """Test that datetime generators accept all DuckDB datetime type names."""
+
+    def test_datetime_generators_accept_nanosecond_timestamptz(self):
+        """Both SQL modes must accept TIMESTAMPTZ_NS from DuckDB 2.x."""
+        mock_rule = Mock(spec=ModelRule)
+
+        for generator_class, rule_id in (
+            (TypeDateTimeGenerator, "TYPE-DATETIME-001"),
+            (FormatDateTimeGenerator, "FORMAT-DATETIME-001"),
+        ):
+            generator = generator_class(
+                rule=mock_rule,
+                rule_id=rule_id,
+                ColumnName="BillingPeriodStart",
+            )
+            sql_result = generator.generateSql()
+
+            self.assertIsInstance(sql_result, SQLQuery)
+            self.assertIn("'TIMESTAMPTZ_NS'", sql_result.requirement_sql)
+            self.assertIn("'TIMESTAMPTZ_NS'", sql_result.predicate_sql)
+
+
 class TestFormatGenerators(unittest.TestCase):
     """Test various format validation generators."""
     
