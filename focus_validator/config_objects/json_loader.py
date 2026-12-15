@@ -24,6 +24,19 @@ class JsonLoader:
         return data
 
     @staticmethod
+    def applicability_criteria(model_data: Dict[str, Any]) -> Dict[str, Any]:
+        """The applicability criteria a rules file defines, by name.
+
+        FOCUS 1.5 rule files name them "Conditions"; earlier ones,
+        "ApplicabilityCriteria".
+        """
+        return (
+            model_data.get("ApplicabilityCriteria")
+            or model_data.get("Conditions")
+            or {}
+        )
+
+    @staticmethod
     def load_json_rules_with_dependencies(
         json_rule_file: str,
         focus_dataset: Optional[str] = "",
@@ -49,7 +62,7 @@ class JsonLoader:
         rules_dict = model_data.get("ModelRules", {})
         checkfunctions_dict = OrderedDict(model_data.get("CheckFunctions", {}))
         applicability_criteria_dict = OrderedDict(
-            model_data.get("ApplicabilityCriteria", {})
+            JsonLoader.applicability_criteria(model_data)
         )
 
         # ---- validate and filter applicability criteria ----------------------
@@ -151,7 +164,7 @@ class JsonLoader:
         rules_dict = model_data.get("ModelRules", {})
         checkfunctions_dict = OrderedDict(model_data.get("CheckFunctions", {}))
         applicability_criteria_dict = OrderedDict(
-            model_data.get("ApplicabilityCriteria", {})
+            JsonLoader.applicability_criteria(model_data)
         )
 
         # ---- validate and filter applicability criteria ----------------------
