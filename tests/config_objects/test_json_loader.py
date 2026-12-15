@@ -13,6 +13,7 @@ sys.modules['sqlglot'] = MagicMock()
 sys.modules['sqlglot.exp'] = MagicMock()
 
 from focus_validator.config_objects.json_loader import JsonLoader
+from focus_validator.config_objects.rule_dependency_resolver import RuleDependencyResolver
 
 
 class TestJsonLoader(unittest.TestCase):
@@ -352,6 +353,84 @@ class TestJsonLoaderIntegration(unittest.TestCase):
             
         finally:
             # Clean up
+            os.unlink(temp_filename)
+
+    def test_applicability_criteria_reads_either_key(self):
+        """FOCUS 1.5 rule files define applicability under "Conditions"."""
+        conditions = {
+            "IncludesTags": {
+                "Description": "Whether the operating model includes tags.",
+                "ModelRuleId": "CON-IncludesTags-N-000-C",
+            }
+        }
+        criteria = {"TAGS_SUPPORTED": {"Description": "Provider supports tags"}}
+
+        self.assertEqual(
+            JsonLoader.applicability_criteria({"Conditions": conditions}), conditions
+        )
+        self.assertEqual(
+            JsonLoader.applicability_criteria({"ApplicabilityCriteria": criteria}),
+            criteria,
+        )
+        self.assertEqual(JsonLoader.applicability_criteria({}), {})
+
+    def test_focus_1_5_rules_file_loads(self):
+        """A rules file shaped like FOCUS 1.5's model-1.5.json loads, and a
+        condition it defines is applied, not dropped as unknown."""
+        test_data = {
+            "ModelRules": {
+                "MODEL-001": {
+                    "Function": "CheckValue",
+                    "Reference": "FOCUS-1.5#tags",
+                    "EntityType": "Column",
+                    "ModelVersionIntroduced": "1.5",
+                    "Status": "Active",
+                    "Conditions": ["IncludesTags"],
+                    "Type": "Static",
+                    "ValidationCriteria": {
+                        "MustSatisfy": "All rows",
+                        "Keyword": "CheckValue",
+                        "Requirement": {"operator": "not_equals", "value": None},
+                        "Condition": {},
+                        "Dependencies": [],
+                    },
+                }
+            },
+            "ModelDatasets": {"CostAndUsage": {"ModelRules": ["MODEL-001"]}},
+            "CheckFunctions": {},
+            "Conditions": {
+                "IncludesTags": {
+                    "Description": "Whether the operating model includes tags.",
+                    "ModelRuleId": "CON-IncludesTags-N-000-C",
+                }
+            },
+        }
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", delete=False
+        ) as temp_file:
+            json.dump(test_data, temp_file)
+            temp_filename = temp_file.name
+
+        try:
+            with patch(
+                "focus_validator.config_objects.json_loader.RuleDependencyResolver",
+                wraps=RuleDependencyResolver,
+            ) as resolver_class:
+                plan, _, _ = JsonLoader.load_json_rules_with_dependencies_and_types(
+                    json_rule_file=temp_filename,
+                    focus_dataset="CostAndUsage",
+                    applicability_criteria_list=["IncludesTags"],
+                )
+
+            self.assertEqual(
+                resolver_class.call_args.kwargs["validated_applicability_criteria"],
+                ["IncludesTags"],
+            )
+            self.assertEqual(
+                [(n.rule_id, n.rule.applicability_criteria) for n in plan.nodes],
+                [("MODEL-001", ["IncludesTags"])],
+            )
+        finally:
             os.unlink(temp_filename)
 
     def test_file_permissions_handling(self):

@@ -259,6 +259,28 @@ class TestModelRule(unittest.TestCase):
         composite_rule = ModelRule(**composite_data)
         self.assertTrue(composite_rule.is_composite())
 
+    def test_focus_1_5_conditions_key(self):
+        """FOCUS 1.5 rule files name the applicability list "Conditions"."""
+        data = self.valid_rule_data.copy()
+        data["Conditions"] = data.pop("ApplicabilityCriteria")
+
+        rule = ModelRule(**data)
+
+        self.assertEqual(rule.applicability_criteria, ["CostAndUsage"])
+        self.assertEqual(
+            rule.model_dump(by_alias=True)["ApplicabilityCriteria"], ["CostAndUsage"]
+        )
+
+    def test_applicability_list_still_required(self):
+        """A rule naming neither key is still rejected."""
+        from pydantic import ValidationError
+
+        data = self.valid_rule_data.copy()
+        del data["ApplicabilityCriteria"]
+
+        with self.assertRaises(ValidationError):
+            ModelRule(**data)
+
     def test_model_dump(self):
         """Test model serialization."""
         rule = ModelRule(**self.valid_rule_data)

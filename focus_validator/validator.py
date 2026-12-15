@@ -479,7 +479,7 @@ class Validator:
         model_data = JsonLoader.load_json_rules(json_file_path)
 
         # Extract applicability criteria
-        applicability_criteria = model_data.get("ApplicabilityCriteria", {})
+        applicability_criteria = JsonLoader.applicability_criteria(model_data)
 
         if not applicability_criteria:
             raise ValueError(

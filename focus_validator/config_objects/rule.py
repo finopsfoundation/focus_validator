@@ -1,7 +1,7 @@
 import logging
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr
 
 from focus_validator.config_objects.common import ChecklistObjectStatus
 
@@ -64,7 +64,13 @@ class ModelRule(BaseModel):
     entity_type: str = Field(..., alias="EntityType")
     model_version_introduced: str = Field(..., alias="ModelVersionIntroduced")
     status: str = Field(..., alias="Status")
-    applicability_criteria: List[str] = Field(..., alias="ApplicabilityCriteria")
+    # FOCUS 1.5 rule files name this list "Conditions"; earlier ones,
+    # "ApplicabilityCriteria".
+    applicability_criteria: List[str] = Field(
+        ...,
+        alias="ApplicabilityCriteria",
+        validation_alias=AliasChoices("ApplicabilityCriteria", "Conditions"),
+    )
     type: str = Field(..., alias="Type")
     validation_criteria: ValidationCriteria = Field(..., alias="ValidationCriteria")
     # ---- runtime-only, private storage  ------------
