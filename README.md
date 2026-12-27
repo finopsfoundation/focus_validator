@@ -630,7 +630,7 @@ The validation process follows this high-level data flow:
 
 ### Technology Stack
 
-- **Core Language**: Python 3.9+ with type hints and modern language features
+- **Core Language**: Python 3.12+ with type hints and modern language features
 - **Data Processing**: DuckDB for high-performance SQL-based validation
 - **Data Formats**: Pandas/Polars for CSV/Parquet processing
 - **Configuration**: Pydantic for type-safe configuration management
@@ -697,7 +697,7 @@ The project uses GitHub Actions for automated quality assurance:
 
 ### Prerequisites
 
-- Python 3.9+
+- Python 3.12+
 - Poetry (Package & Dependency Manager)
 
 ### Installation
